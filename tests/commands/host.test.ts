@@ -172,6 +172,7 @@ describe('host add verification', () => {
     const result = await run(hostAddCommand, [await closedPortUrl(), '--no-key']);
     assert.equal(result.exitCode, 4);
     assert.equal(result.data.outcome, 'unreachable');
+    assert.match(String(result.data.message), /^Not saved\. .*unreachable \(ECONNREFUSED\)$/);
     assert.match(result.text, /^Not saved\. http:\/\/127\.0\.0\.1:\d+: unreachable \(ECONNREFUSED\)\nUse --no-verify to save it anyway\.$/);
     await assert.rejects(readFile(configPath), { code: 'ENOENT' });
   });

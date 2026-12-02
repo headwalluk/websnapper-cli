@@ -6,7 +6,7 @@ import { describeOutcome, outcomeFields, type Outcome } from '../http/classify.j
 import { checkOptions, fetchViewports } from '../http/websnapper.js';
 import { columns, hostCountHeading } from '../output.js';
 import { readAllInput, readHiddenLine } from '../prompt.js';
-import { localError, usageError } from '../results.js';
+import { ClientError, localError, usageError } from '../results.js';
 
 const KEY_PROMPT = 'Enter your API key (not shown): ';
 const NO_KEY_LABEL = '(no key)';
@@ -101,7 +101,7 @@ function verifyFailure(url: string, outcome: Outcome): CommandResult {
   }
   return {
     exitCode: ExitCode.noHost,
-    data: { error: 'verify_failed', host: url, outcome: outcome.kind, ...outcomeFields(outcome) },
+    data: { error: ClientError.verifyFailed, host: url, outcome: outcome.kind, ...outcomeFields(outcome), message: 'message' in outcome && outcome.message !== undefined ? outcome.message : lines[0] },
     text: lines.join('\n'),
   };
 }
@@ -131,7 +131,7 @@ async function runHostRemove(context: CommandContext): Promise<CommandResult> {
   let result: CommandResult;
 
   if ('problem' in found) {
-    result = localError('unknown_host', [found.problem]);
+    result = localError(ClientError.unknownHost, [found.problem]);
   } else {
     await saveStore(context.settings.configPath, { ...store, hosts: store.hosts.filter((host) => host !== found.host) });
     result = { exitCode: ExitCode.success, data: { host: found.host.url }, text: `Removed ${displayHost(found.host.url)}` };

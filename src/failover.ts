@@ -4,7 +4,7 @@ import { ExitCode } from './exit-codes.js';
 import { displayHost, findHost, type StoredHost } from './hosts.js';
 import { describeOutcome, isFailover, outcomeFields, type Outcome } from './http/classify.js';
 import { columns } from './output.js';
-import { CLI_NAME, localError } from './results.js';
+import { CLI_NAME, ClientError, localError } from './results.js';
 
 /** One host tried, and how it went. */
 export interface Attempt {
@@ -25,11 +25,11 @@ export async function selectHosts(context: CommandContext): Promise<HostSelectio
   let selection: HostSelection;
 
   if (hosts.length === 0) {
-    selection = { result: localError('not_configured', [`Not yet configured. Add a host with: ${CLI_NAME} host add <host>`]) };
+    selection = { result: localError(ClientError.notConfigured, [`Not yet configured. Add a host with: ${CLI_NAME} host add <host>`]) };
   } else if (found === undefined) {
     selection = { hosts };
   } else if ('problem' in found) {
-    selection = { result: localError('unknown_host', [found.problem]) };
+    selection = { result: localError(ClientError.unknownHost, [found.problem]) };
   } else {
     selection = { hosts: [found.host] };
   }
@@ -78,7 +78,7 @@ export function noHostResult(attempts: readonly Attempt[]): CommandResult {
   return {
     exitCode: ExitCode.noHost,
     data: {
-      error: 'no_host',
+      error: ClientError.noHost,
       message: NO_HOST_MESSAGE,
       attempts: attempts.map(attemptData),
       ...(soonest === undefined || waits.length !== attempts.length ? {} : { retryAfter: soonest }),

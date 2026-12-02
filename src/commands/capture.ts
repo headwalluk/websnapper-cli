@@ -9,7 +9,7 @@ import { classifyNetworkError, type Outcome } from '../http/classify.js';
 import { toNetworkError, type NetworkError } from '../http/request.js';
 import { openSnapshot, snapshotMetadata, type SnapshotMetadata } from '../http/websnapper.js';
 import { formatBytes } from '../output.js';
-import { localError, usageError } from '../results.js';
+import { ClientError, localError, usageError } from '../results.js';
 
 const STDOUT_PATH = '-';
 const PART_SUFFIX = '.part';
@@ -226,7 +226,7 @@ async function captureFrom(host: StoredHost, query: URLSearchParams, sink: Sink,
 
 /** Exit 1, write_error. */
 function writeFailure(error: unknown): CommandResult {
-  return localError('write_error', [`Cannot save the screenshot: ${(error as Error).message}`]);
+  return localError(ClientError.writeError, [`Cannot save the screenshot: ${(error as Error).message}`]);
 }
 
 /** Opens (or empties) the .part file before any request, so an unwritable path costs no request. */

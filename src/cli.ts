@@ -10,7 +10,7 @@ import { StoreError } from './config/store.js';
 import { ExitCode, type ExitCodeValue } from './exit-codes.js';
 import { createLogger } from './logger.js';
 import { InputTooLongError, InterruptedError } from './prompt.js';
-import { CLI_NAME, interruptedResult, localError, usageError } from './results.js';
+import { CLI_NAME, ClientError, interruptedResult, localError, usageError } from './results.js';
 
 const COMMANDS: readonly Command[] = [
   captureCommand, statusCommand, testCommand, viewportsCommand, hostAddCommand, hostListCommand, hostRemoveCommand,
@@ -80,11 +80,14 @@ function inapplicableOptions(command: Command, args: ParsedArgs): string[] {
     .map((option) => `--${option} does not apply to "${command.path.join(' ')}".`);
 }
 
-/** Maps an error thrown by a command to its result; unexpected errors are rethrown. */
+/** Writes unexpected errors, with their stack, to stderr. */
+const crashLogger = createLogger({ level: 'warn', tag: CLI_NAME });
+
+/** Maps an error thrown by a command to its result; an unexpected one is logged and becomes unexpected_error. */
 function errorResult(error: unknown): CommandResult {
   let result: CommandResult;
   if (error instanceof SettingsError) {
-    result = localError('config_error', error.problems);
+    result = localError(ClientError.configError, error.problems);
   } else if (error instanceof StoreError) {
     result = localError(error.code, error.problems);
   } else if (error instanceof InputTooLongError) {
@@ -92,7 +95,8 @@ function errorResult(error: unknown): CommandResult {
   } else if (error instanceof InterruptedError) {
     result = interruptedResult(error.message);
   } else {
-    throw error;
+    crashLogger.error('Unexpected error', { error });
+    result = localError(ClientError.unexpectedError, [`Unexpected error: ${(error as Error).message}`]);
   }
   return result;
 }

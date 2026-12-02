@@ -22,6 +22,14 @@ const UPSTREAM_STATUS_HEADER = 'x-websnapper-upstream-status';
 const RETRY_AFTER_HEADER = 'retry-after';
 const STATUS_OK = 200;
 export const BODY_INTERRUPTED_DETAIL = 'body_interrupted';
+/** Server codes reported as the --json error: the target failed (exit 2) or the request was refused (exit 3). */
+export const TARGET_FAILED_CODES: readonly string[] = ['upstream_error', 'upstream_timeout'];
+export const REFUSED_CODES: readonly string[] = ['invalid_request', 'url_blocked'];
+/** Every outcome kind, checked complete by the type. */
+const OUTCOME_KIND_SET: Record<OutcomeKind, true> = {
+  success: true, unreachable: true, unhealthy: true, bad_key: true, rate_limited: true, busy: true, target_failed: true, refused: true,
+};
+export const OUTCOME_KINDS = Object.keys(OUTCOME_KIND_SET) as OutcomeKind[];
 
 const EXPECTED_MEDIA_TYPES: Record<Expected, readonly string[]> = {
   image: ['image/png', 'image/jpeg', 'image/webp'],
@@ -69,10 +77,10 @@ export function classifyResponse(status: number, headers: IncomingHttpHeaders, e
     outcome = { kind: 'rate_limited', ...retry };
   } else if (errorCode === 'unavailable') {
     outcome = { kind: 'busy', ...retry };
-  } else if (errorCode === 'upstream_error' || errorCode === 'upstream_timeout') {
+  } else if (TARGET_FAILED_CODES.includes(errorCode)) {
     const upstreamStatus = wholeNumber(headerValue(headers, UPSTREAM_STATUS_HEADER));
     outcome = { kind: 'target_failed', error: errorCode, ...(upstreamStatus === undefined ? {} : { upstreamStatus }) };
-  } else if (errorCode === 'invalid_request' || errorCode === 'url_blocked') {
+  } else if (REFUSED_CODES.includes(errorCode)) {
     outcome = { kind: 'refused', error: errorCode };
   } else if (errorCode === 'not_found' || errorCode === 'method_not_allowed') {
     outcome = { kind: 'unhealthy', detail: `${errorCode}: check the host's URL and path prefix` };

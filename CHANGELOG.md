@@ -34,3 +34,7 @@ All notable changes to this project are documented here. The format is based on
 - `wsnap viewports`: the presets of the first working host
 - `--host <host>` on `capture`, `status` and `viewports` to use one host only
 - Ctrl-C stops requests in flight, deletes any `.part` file and exits 130
+- Documentation in `docs/`: getting started, command reference with exit codes, configuration,
+  JSON output for scripts and agents, development
+- `--json` still writes one object if `wsnap` hits a bug (`unexpected_error`, details on
+  stderr), and a failed `host add` check always has a `message`

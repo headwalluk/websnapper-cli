@@ -5,7 +5,7 @@ import { displayHost, type StoredHost } from '../hosts.js';
 import { describeOutcome, outcomeFields, type Outcome } from '../http/classify.js';
 import { checkHealth, checkOptions, fetchViewports, type ClientOptions } from '../http/websnapper.js';
 import { columns, hostCountHeading } from '../output.js';
-import { usageError } from '../results.js';
+import { ClientError, usageError } from '../results.js';
 
 const ONLINE_STATE = 'online';
 const NO_HOST_MESSAGE = 'No working host';
@@ -40,7 +40,7 @@ async function runStatus(context: CommandContext): Promise<CommandResult> {
   return {
     exitCode: anyOnline ? ExitCode.success : ExitCode.noHost,
     data: {
-      ...(anyOnline ? {} : { error: 'no_host', message: `${NO_HOST_MESSAGE}.` }),
+      ...(anyOnline ? {} : { error: ClientError.noHost, message: `${NO_HOST_MESSAGE}.` }),
       hosts: checked.map((attempt) => ({
         host: attempt.host.url,
         state: attempt.outcome.kind === 'success' ? ONLINE_STATE : attempt.outcome.kind,
@@ -77,7 +77,7 @@ async function runTest(context: CommandContext): Promise<CommandResult> {
   return online === undefined
     ? {
       exitCode: ExitCode.noHost,
-      data: { error: 'no_host', message: `${NO_HOST_MESSAGE}.`, attempts: checked.map(attemptData) },
+      data: { error: ClientError.noHost, message: `${NO_HOST_MESSAGE}.`, attempts: checked.map(attemptData) },
       text: NO_HOST_MESSAGE,
     }
     : { exitCode: ExitCode.success, data: { host: online.url }, text: `OK: ${displayHost(online.url)}` };
