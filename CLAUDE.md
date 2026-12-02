@@ -23,8 +23,9 @@ Runtime dependencies: none.
 
 ## Layout
 
-- `src/cli.ts` entry and dispatch; `src/args.ts` option parsing; `src/exit-codes.ts`
+- `src/cli.ts` entry, command registry, error-to-result mapping; `src/args.ts` option parsing;
+  `src/exit-codes.ts`; `src/commands/*.ts` one file per command group; `src/hosts.ts` host URLs
 - `src/config/env.ts` settings, the only `process.env` reader; `src/config/store.ts` the host
-  store, `config.json` (from M2)
+  store, `config.json`
 - `src/http/` the only code that makes HTTP requests, lint-enforced (from M3)
 - `tests/` `node:test` through `tsx`

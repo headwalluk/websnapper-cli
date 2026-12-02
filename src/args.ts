@@ -22,7 +22,10 @@ const OPTIONS = {
   'no-verify': { type: 'boolean' },
 } as const satisfies Record<string, { type: 'string' | 'boolean'; short?: string }>;
 
-type OptionName = keyof typeof OPTIONS;
+export type OptionName = keyof typeof OPTIONS;
+
+/** Options every command accepts. */
+export const GLOBAL_OPTIONS: readonly OptionName[] = ['json', 'quiet', 'help', 'connect-timeout', 'timeout'];
 export type StringOptionName = { [Name in OptionName]: (typeof OPTIONS)[Name]['type'] extends 'string' ? Name : never }[OptionName];
 export type BooleanOptionName = Exclude<OptionName, StringOptionName>;
 
@@ -74,4 +77,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
     }
   }
   return parsed;
+}
+
+/** Every option given on the line, as typed names, for checking against what a command accepts. */
+export function givenOptions(args: ParsedArgs): OptionName[] {
+  return [...Object.keys(args.strings) as StringOptionName[], ...args.flags];
 }
