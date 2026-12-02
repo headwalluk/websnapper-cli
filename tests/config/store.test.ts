@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
@@ -36,7 +36,23 @@ describe('parseStore', () => {
   test('invalid JSON is one problem', async () => {
     const error = await storeErrorFrom(() => parseStore('{ "version": 1,', SOURCE));
     assert.equal(error.problems.length, 1);
-    assert.match(error.problems[0] ?? '', /^config\.json is not valid JSON: /);
+    assert.match(error.problems[0] ?? '', /^config\.json is not valid JSON( at line \d+, column \d+)?\.$/);
+  });
+
+  test('a JSON error never quotes the file, so a key can\'t leak into the message', async () => {
+    const error = await storeErrorFrom(() => parseStore('{"version":1,"hosts":[{"url":"https://a.example","key": wsk_secretvalue}]}', SOURCE));
+    assert.doesNotMatch(error.problems.join(' '), /secretvalue/);
+  });
+
+  test('a key on a plain http:// host needs allowInsecureKey, except on loopback', async () => {
+    const store = (url: string, extra: Record<string, unknown> = {}): string => JSON.stringify({
+      version: 1, hosts: [{ url, key: 'wsk_abc', addedAt: '2026-12-02T10:00:00Z', ...extra }],
+    });
+    const error = await storeErrorFrom(() => parseStore(store('http://192.0.2.10:8080'), SOURCE));
+    assert.match(error.problems[0] ?? '', /would receive its API key unencrypted over http:\/\/\. Use https:\/\/, or add it again with --allow-insecure-key\.$/);
+    assert.equal(parseStore(store('http://192.0.2.10:8080', { allowInsecureKey: true }), SOURCE).hosts[0]?.allowInsecureKey, true);
+    assert.equal(parseStore(store('http://127.0.0.1:8080'), SOURCE).hosts.length, 1);
+    assert.equal(parseStore(store('http://localhost:8080'), SOURCE).hosts.length, 1);
   });
 
   test('a newer format version gets its own message, before any other check', async () => {
@@ -62,7 +78,7 @@ describe('parseStore', () => {
       'config.json: version must be 1; got 0.',
       'config.json: hosts[0] has an unknown field "colour".',
       'config.json: hosts[0].url must be a normalised http or https URL; got "snap.example.com".',
-      'config.json: hosts[0].key must be a non-empty string without spaces or control characters.',
+      'config.json: hosts[0].key: An API key may contain only letters, digits and - . _ ~ + /, with any = at the end.',
       'config.json: hosts[0].addedAt must be an ISO 8601 time; got "yesterday".',
       'config.json: hosts[1] must be an object.',
       'config.json: hosts[3] repeats https://snap.example.com.',
@@ -75,24 +91,31 @@ describe('permissionProblems', () => {
   const USER_UID = 1000;
 
   test('a 0600 file owned by the user in the user\'s directory is fine', () => {
-    assert.deepEqual(permissionProblems('/home/example/.config/wsnap/config.json', { uid: USER_UID, mode: 0o100600 }, { uid: USER_UID }, USER_UID), []);
+    assert.deepEqual(permissionProblems('/home/example/.config/wsnap/config.json', { uid: USER_UID, mode: 0o100600 }, { uid: USER_UID, mode: 0o40700 }, USER_UID), []);
   });
 
   test('a file anyone else can access is refused, naming chmod 600', () => {
-    const problems = permissionProblems('/srv/wsnap/config.json', { uid: USER_UID, mode: 0o100640 }, { uid: USER_UID }, USER_UID);
+    const problems = permissionProblems('/srv/wsnap/config.json', { uid: USER_UID, mode: 0o100640 }, { uid: USER_UID, mode: 0o40700 }, USER_UID);
     assert.deepEqual(problems, ['/srv/wsnap/config.json is accessible to other users (mode 0640) and holds API keys. Run: chmod 600 /srv/wsnap/config.json']);
   });
 
   test('a file and directory owned by another user (after sudo) are refused, naming chown', () => {
-    const problems = permissionProblems('/srv/wsnap/config.json', { uid: 0, mode: 0o100600 }, { uid: 0 }, USER_UID);
+    const problems = permissionProblems('/srv/wsnap/config.json', { uid: 0, mode: 0o100600 }, { uid: 0, mode: 0o40700 }, USER_UID);
     assert.deepEqual(problems, [
       '/srv/wsnap belongs to another user (uid 0), not you (uid 1000). If it was created with sudo, run: sudo chown -R 1000 /srv/wsnap',
       '/srv/wsnap/config.json belongs to another user (uid 0), not you (uid 1000). If it was created with sudo, run: sudo chown 1000 /srv/wsnap/config.json',
     ]);
   });
 
+  test('a directory other users can write to is refused, file or no file', () => {
+    const directory = { uid: USER_UID, mode: 0o40775 };
+    const message = '/srv/wsnap can be changed by other users (mode 0775), who could replace the store. Run: chmod 700 /srv/wsnap';
+    assert.deepEqual(permissionProblems('/srv/wsnap/config.json', { uid: USER_UID, mode: 0o100600 }, directory, USER_UID), [message]);
+    assert.deepEqual(permissionProblems('/srv/wsnap/config.json', undefined, directory, USER_UID), [message]);
+  });
+
   test('ownership is not checked where the OS has no uid', () => {
-    assert.deepEqual(permissionProblems('/srv/config.json', { uid: 0, mode: 0o100600 }, { uid: 0 }, undefined), []);
+    assert.deepEqual(permissionProblems('/srv/config.json', { uid: 0, mode: 0o100600 }, { uid: 0, mode: 0o40700 }, undefined), []);
   });
 });
 
@@ -132,6 +155,22 @@ describe('loadStore and saveStore', () => {
     await chmod(configPath, 0o644);
     const error = await storeErrorFrom(() => loadStore(configPath, CURRENT_UID));
     assert.match(error.problems[0] ?? '', /mode 0644.*chmod 600/);
+  });
+
+  test('a symlink at the store\'s path is not followed', async () => {
+    await saveStore(configPath, STORE);
+    const realPath = path.join(temporaryDirectory, 'elsewhere.json');
+    await rename(configPath, realPath);
+    await symlink(realPath, configPath);
+    const error = await storeErrorFrom(() => loadStore(configPath, CURRENT_UID));
+    assert.match(error.problems[0] ?? '', /is a symbolic link, which wsnap does not follow/);
+  });
+
+  test('a store directory other users can write to is refused even before the file exists', async () => {
+    await mkdir(path.dirname(configPath), { recursive: true });
+    await chmod(path.dirname(configPath), 0o777);
+    const error = await storeErrorFrom(() => loadStore(configPath, CURRENT_UID));
+    assert.match(error.problems[0] ?? '', /can be changed by other users \(mode 0777\).*chmod 700/);
   });
 
   test('a file owned by someone else is refused', async () => {

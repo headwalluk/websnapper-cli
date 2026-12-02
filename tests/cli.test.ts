@@ -123,6 +123,12 @@ describe('wsnap', () => {
     assert.match(result.stderr, /No terminal to prompt for the API key/);
   });
 
+  test('-o --json still answers in JSON', async () => {
+    const result = await runCli(['capture', 'https://example.test/', '-o', '--json']);
+    assert.equal(result.exitCode, 1);
+    assert.equal((JSON.parse(result.stdout) as { error: string }).error, 'usage');
+  });
+
   test('--quiet silences success output', async () => {
     const result = await runCli(['-q', 'host', 'remove', 'snap.example.com']);
     assert.deepEqual(result, { exitCode: 0, stdout: '', stderr: '' });
@@ -133,12 +139,17 @@ const SIGINT_EXIT_CODE = 130;
 const PART_FILE_WAIT_MS = 5000;
 const POLL_INTERVAL_MS = 20;
 
-/** Resolves once the file exists and has content, or rejects after PART_FILE_WAIT_MS. */
-async function waitForContent(filePath: string): Promise<void> {
+/** True when the directory holds a .part file with content. */
+function hasPartWithContent(directory: string): boolean {
+  return readdirSync(directory).some((name) => name.endsWith('.part') && existsSync(path.join(directory, name)) && statSync(path.join(directory, name)).size > 0);
+}
+
+/** Resolves once a .part file in the directory has content, or rejects after PART_FILE_WAIT_MS. */
+async function waitForPart(directory: string): Promise<void> {
   const deadline = Date.now() + PART_FILE_WAIT_MS;
-  while (!(existsSync(filePath) && statSync(filePath).size > 0)) {
+  while (!hasPartWithContent(directory)) {
     if (Date.now() > deadline) {
-      throw new Error(`${filePath} never got any content.`);
+      throw new Error(`No .part file in ${directory} got any content.`);
     }
     await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
   }
@@ -181,7 +192,7 @@ describe('wsnap capture', () => {
         stderr += chunk.toString();
       });
       const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
-      await waitForContent(path.join(workDirectory, 'shot.png.part'));
+      await waitForPart(workDirectory);
       child.kill('SIGINT');
       assert.equal(await exited, SIGINT_EXIT_CODE);
       assert.equal(stderr, 'Interrupted.\n');

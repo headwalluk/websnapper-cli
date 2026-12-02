@@ -33,3 +33,10 @@ export function columns(rows: readonly (readonly string[])[]): string[] {
 export function hostCountHeading(count: number): string {
   return count === 0 ? 'No hosts configured' : `${count === 1 ? 'One host' : `${count} hosts`} configured:`;
 }
+
+const CONTROL_CHARACTERS_EXCEPT_NEWLINE = /(?!\n)\p{Cc}/gu;
+
+/** Shows control characters as \xNN, so text from a server can't drive the terminal. Line breaks are kept. */
+export function escapeControlCharacters(text: string): string {
+  return text.replace(CONTROL_CHARACTERS_EXCEPT_NEWLINE, (character) => `\\x${character.charCodeAt(0).toString(16).padStart(2, '0')}`);
+}

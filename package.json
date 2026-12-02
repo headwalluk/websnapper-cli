@@ -1,8 +1,22 @@
 {
-  "name": "websnapper-cli",
-  "version": "0.1.0",
-  "private": true,
+  "name": "@headwall/websnapper-cli",
+  "version": "1.0.0",
   "description": "wsnap: a command-line client for websnapper screenshot servers, with host failover.",
+  "keywords": [
+    "websnapper",
+    "screenshot",
+    "cli",
+    "chromium",
+    "headless"
+  ],
+  "homepage": "https://github.com/headwalluk/websnapper-cli#readme",
+  "bugs": {
+    "url": "https://github.com/headwalluk/websnapper-cli/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/headwalluk/websnapper-cli.git"
+  },
   "type": "module",
   "license": "MIT",
   "author": "Paul Faulkner (https://headwall-hosting.com)",
@@ -15,8 +29,7 @@
   "files": [
     "bin",
     "dist",
-    "README.md",
-    "LICENSE",
+    "!dist/**/*.map",
     "CHANGELOG.md"
   ],
   "scripts": {
@@ -25,7 +38,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "test": "node --import tsx --test --test-concurrency=1 'tests/**/*.test.ts' 'tools/**/*.test.js'",
-    "check": "npm run typecheck && npm run lint && npm test"
+    "check": "npm run typecheck && npm run lint && npm test",
+    "prepack": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && npm run build",
+    "prepublishOnly": "npm run check"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -34,5 +49,8 @@
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

@@ -13,21 +13,29 @@ is unset. `WSNAP_CONFIG` names another file.
   "version": 1,
   "hosts": [
     { "url": "https://snap.example.com", "key": "wsk_…", "addedAt": "2026-12-02T10:00:00.000Z" },
-    { "url": "http://192.0.2.10:8080", "addedAt": "2026-12-02T10:05:00.000Z" }
+    { "url": "http://192.0.2.10:8080", "addedAt": "2026-12-02T10:05:00.000Z" },
+    { "url": "http://192.0.2.11:8080", "key": "wsk_…", "addedAt": "2026-12-02T10:10:00.000Z", "allowInsecureKey": true }
   ]
 }
 ```
 
 - Hosts are tried in the order listed. A host without `key` is in open mode
+- A key may contain only letters, digits and `- . _ ~ + /`, with any `=` at the end: what an
+  HTTP `Authorization` header can carry. websnapper's keys always fit
+- A key for a plain `http://` host (other than this machine) needs `"allowInsecureKey": true`,
+  which `wsnap host add --allow-insecure-key` sets
 - Use `wsnap host add` and `wsnap host remove` rather than editing it. If you do edit it, an
   unknown field, a repeated URL or a malformed value is reported with every problem at once,
   and nothing runs until it is fixed
 - It holds API keys, so `wsnap` creates it readable only by you (mode `0600`, in a `0700`
-  directory) and refuses to read it if other users can, with the `chmod` command that fixes it
+  directory). It refuses to read it if other users can, or if other users can write to its
+  directory (and so replace it), with the `chmod` command that fixes it
+- The file must be a regular file: `wsnap` doesn't follow a symbolic link at its path
 - It also refuses a file or directory owned by another user. That usually means
   `sudo wsnap host add` created it as root; the message gives the `chown` command that fixes it
 - Writes are atomic: a new copy is written and renamed over the old one, so an interrupted
-  write never leaves a half-written file
+  write never leaves a half-written file. `host add` reads the file again just before writing,
+  so a host change made while it waited for the key or the server isn't undone
 
 ## Environment variables
 

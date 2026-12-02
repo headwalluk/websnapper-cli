@@ -89,10 +89,33 @@ describe('host add', () => {
     await assert.rejects(readFile(configPath), { code: 'ENOENT' });
   });
 
-  test('a key with spaces inside is refused', async () => {
-    const result = await run(hostAddCommand, ['snap.example.com', '--key-stdin', '--no-verify'], { stdinText: 'wsk_one two' });
+  test('a key outside the bearer token characters is refused', async () => {
+    for (const key of ['wsk_one two', 'wsk_café', 'wsk_a=b']) {
+      const result = await run(hostAddCommand, ['snap.example.com', '--key-stdin', '--no-verify'], { stdinText: key });
+      assert.equal(result.exitCode, 1, key);
+      assert.match(result.text, /^An API key may contain only letters, digits and/, key);
+    }
+  });
+});
+
+describe('host add over plain http://', () => {
+  test('a key for a non-loopback http:// host is refused before any prompt', async () => {
+    const result = await run(hostAddCommand, ['http://192.0.2.10:8080', '--key-stdin', '--no-verify'], { stdinText: KEY });
     assert.equal(result.exitCode, 1);
-    assert.match(result.text, /must not be empty or contain spaces/);
+    assert.match(result.text, /plain http:\/\/ address, so the API key would cross the network unencrypted/);
+    await assert.rejects(readFile(configPath), { code: 'ENOENT' });
+  });
+
+  test('--allow-insecure-key stores the opt-in with the key', async () => {
+    await run(hostAddCommand, ['http://192.0.2.10:8080', '--key-stdin', '--allow-insecure-key', '--no-verify'], { stdinText: KEY });
+    assert.deepEqual((await storeOnDisk()).hosts, [{ url: 'http://192.0.2.10:8080', key: KEY, addedAt: NOW.toISOString(), allowInsecureKey: true }]);
+  });
+
+  test('--allow-insecure-key is refused where it means nothing', async () => {
+    for (const argv of [['snap.example.com', '--key-stdin'], ['http://192.0.2.10:8080', '--no-key'], ['http://127.0.0.1:8080', '--key-stdin']]) {
+      const result = await run(hostAddCommand, [...argv, '--allow-insecure-key', '--no-verify'], { stdinText: KEY });
+      assert.match(result.text, /^--allow-insecure-key applies only to/, argv.join(' '));
+    }
   });
 });
 
@@ -175,6 +198,21 @@ describe('host add verification', () => {
     assert.match(String(result.data.message), /^Not saved\. .*unreachable \(ECONNREFUSED\)$/);
     assert.match(result.text, /^Not saved\. http:\/\/127\.0\.0\.1:\d+: unreachable \(ECONNREFUSED\)\nUse --no-verify to save it anyway\.$/);
     await assert.rejects(readFile(configPath), { code: 'ENOENT' });
+  });
+
+  test('a host removed while the check runs stays removed', async () => {
+    const fake = await startFakeWebsnapper();
+    try {
+      await run(hostAddCommand, ['one.example.com', '--no-key', '--no-verify']);
+      await run(hostAddCommand, ['two.example.com', '--no-key', '--no-verify']);
+      fake.handle((unusedRequest, response) => {
+        void run(hostRemoveCommand, ['one.example.com']).then(() => sendJson(response, VIEWPORTS_BODY));
+      });
+      await run(hostAddCommand, [fake.url, '--no-key']);
+      assert.deepEqual((await storeOnDisk()).hosts.map((host) => host.url), ['https://two.example.com', fake.url]);
+    } finally {
+      await fake.close();
+    }
   });
 
   test('--no-verify saves an unreachable host, verified: false', async () => {

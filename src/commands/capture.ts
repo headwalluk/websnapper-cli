@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, link, open, rename, rm, type FileHandle } from 'node:fs/promises';
 import type { Readable, Writable } from 'node:stream';
@@ -12,6 +13,8 @@ import { formatBytes } from '../output.js';
 import { ClientError, localError, usageError } from '../results.js';
 
 const STDOUT_PATH = '-';
+const EMPTY_IMAGE_DETAIL = '200 with an empty image';
+const PART_NAME_RANDOM_BYTES = 6;
 const PART_SUFFIX = '.part';
 const GENERATED_PREFIX = 'wsnap';
 const LAST_NAME_SUFFIX = 1000;
@@ -166,8 +169,16 @@ function fileSink(handle: FileHandle): Sink {
       await handle.truncate(0);
     },
     write: async (chunk) => {
-      await handle.write(chunk, 0, chunk.length, position);
-      position += chunk.length;
+      // A write may take only part of the buffer (a nearly full disk); carry on until it is all written.
+      let offset = 0;
+      while (offset < chunk.length) {
+        const { bytesWritten } = await handle.write(chunk, offset, chunk.length - offset, position);
+        if (bytesWritten === 0) {
+          throw new Error('The disk accepted no more data.');
+        }
+        offset += bytesWritten;
+        position += bytesWritten;
+      }
     },
   };
 }
@@ -217,6 +228,8 @@ async function captureFrom(host: StoredHost, query: URLSearchParams, sink: Sink,
       attempt = { outcome: opened.outcome, bytes: copied.bytes, writeError: copied.writeError, stop: true };
     } else if (copied.networkError !== undefined) {
       attempt = { outcome: classifyNetworkError(copied.networkError, true), bytes: copied.bytes, stop: sink.toStdout && copied.bytes > 0 };
+    } else if (copied.bytes === 0) {
+      attempt = { outcome: { kind: 'unhealthy', detail: EMPTY_IMAGE_DETAIL }, bytes: 0 };
     } else {
       attempt = { outcome: opened.outcome, bytes: copied.bytes, metadata: snapshotMetadata(opened.response.headers) };
     }
@@ -229,11 +242,12 @@ function writeFailure(error: unknown): CommandResult {
   return localError(ClientError.writeError, [`Cannot save the screenshot: ${(error as Error).message}`]);
 }
 
-/** Opens (or empties) the .part file before any request, so an unwritable path costs no request. */
+/** Creates this run's own .part file before any request, so an unwritable path costs no request. */
 async function openPart(partPath: string): Promise<{ handle: FileHandle } | { result: CommandResult }> {
   let opened: { handle: FileHandle } | { result: CommandResult };
   try {
-    opened = { handle: await open(partPath, 'w') };
+    // 'wx' (O_CREAT | O_EXCL): never truncates an existing file or follows a symlink planted at the name.
+    opened = { handle: await open(partPath, 'wx') };
   } catch (error) {
     opened = { result: writeFailure(error) };
   }
@@ -300,8 +314,7 @@ function successResult(host: StoredHost, path: string, bytes: number, metadata: 
 /** Captures into a .part file, trying hosts in order, then gives it its final name. The .part never survives. */
 async function captureToFile(context: CommandContext, plan: CapturePlan, hosts: StoredHost[]): Promise<CommandResult> {
   const base = generatedBaseName(plan.target, context.now());
-  // A generated name is only chosen once the image type is known, so its .part carries the pid to stay unique.
-  const partPath = plan.output === undefined ? `${base}.${process.pid}${PART_SUFFIX}` : `${plan.output}${PART_SUFFIX}`;
+  const partPath = `${plan.output ?? base}.${randomBytes(PART_NAME_RANDOM_BYTES).toString('hex')}${PART_SUFFIX}`;
   const opened = await openPart(partPath);
   if ('result' in opened) {
     return opened.result;

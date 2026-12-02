@@ -3,7 +3,7 @@ import { loadStore } from './config/store.js';
 import { ExitCode } from './exit-codes.js';
 import { displayHost, findHost, type StoredHost } from './hosts.js';
 import { describeOutcome, isFailover, outcomeFields, type Outcome } from './http/classify.js';
-import { columns } from './output.js';
+import { columns, escapeControlCharacters } from './output.js';
 import { CLI_NAME, ClientError, localError } from './results.js';
 
 /** One host tried, and how it went. */
@@ -50,7 +50,7 @@ export async function tryHosts<Result extends { outcome: Outcome; stop?: boolean
     if (last.stop === true || !isFailover(last.outcome) || context.signal.aborted) {
       break;
     }
-    context.logger.info(`${displayHost(host.url)}: ${describeOutcome(last.outcome)}; trying the next host`);
+    context.logger.info(escapeControlCharacters(`${displayHost(host.url)}: ${describeOutcome(last.outcome)}; trying the next host`));
   }
   if (last === undefined) {
     throw new Error('tryHosts needs at least one host.');

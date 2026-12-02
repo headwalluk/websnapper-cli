@@ -9,15 +9,16 @@ it. The server's operator creates keys.
 Needs Node 22 or later. `wsnap` has no runtime dependencies.
 
 ```sh
-git clone https://github.com/headwalluk/websnapper-cli.git
-cd websnapper-cli
-npm ci && npm run build
-sudo ln -s "$PWD/bin/wsnap" /usr/local/bin/wsnap
+npm install -g @headwall/websnapper-cli@latest
 wsnap version
 ```
 
-`bin/wsnap` runs the compiled code in `dist/`, and works through the symlink. To update, pull
-and run `npm ci && npm run build` again; the symlink stays as it is.
+Run the same command to upgrade. `npm uninstall -g @headwall/websnapper-cli` removes it; your
+hosts and keys stay in the [host store](configuration.md#the-host-store) until you delete it.
+
+With Node from a version manager such as nvm, no `sudo` is needed. If your global npm
+directory needs `sudo` to install, `wsnap` itself still runs as your own user: don't run
+`sudo wsnap host add`, or the host store ends up owned by root.
 
 ## Add a host
 
@@ -28,6 +29,9 @@ wsnap host add snap.example.com
 `wsnap` asks for the API key without showing it, checks it against the server, and saves the
 host only if the server accepts it. A bare name means `https://`; give a full URL for anything
 else (`http://192.0.2.10:8080`, or a path prefix such as `https://example.com/snap`).
+
+A key is only sent over plain `http://` (other than to this machine) if you add
+`--allow-insecure-key`, since anyone on the network path could read it. Prefer `https://`.
 
 In a script, or anywhere without a terminal, give the key on stdin instead:
 

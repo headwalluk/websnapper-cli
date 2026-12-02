@@ -67,11 +67,13 @@ Without `--output`, the file is saved in the current directory as
 `wsnap-<site>-<YYYYMMDD>-<HHMMSS>.<ext>`, with the extension taken from the image type. An
 existing file is never replaced: the name gets `-2`, `-3` and so on.
 
-The image is written to `<file>.part` and renamed when it is complete, so a failed or
-interrupted capture never leaves a partial file behind.
+The image is written to a temporary file beside it, `<file>.<random>.part`, and renamed when
+it is complete, so a failed or interrupted capture never leaves a partial file behind. The
+temporary file is always new: an existing file of that name is never touched.
 
 Hosts are tried in the order they were added. `wsnap` moves on to the next host when one is
-unreachable, unhealthy, busy, rate limited, rejects the key, or cuts the image off part way. It
+unreachable, unhealthy, busy, rate limited, rejects the key, sends an empty image, or cuts the
+image off part way. It
 stops at once when the target fails (exit 2) or the server refuses the request (exit 3): the
 same thing would happen on every host. With `-o -`, an image cut off after part of it reached
 stdout is not retried.
@@ -131,7 +133,7 @@ Lists the viewport presets of the first working host: slug, label and size.
 ### host add
 
 ```
-wsnap host add <host> [--key-stdin | --no-key] [--no-verify]
+wsnap host add <host> [--key-stdin | --no-key] [--allow-insecure-key] [--no-verify]
 ```
 
 Adds a host, or replaces the key of one already configured, keeping its place in the order.
@@ -140,7 +142,12 @@ Adds a host, or replaces the key of one already configured, keeping its place in
 |---|---|
 | `--key-stdin` | Read the key from stdin instead of prompting. Empty stdin means no key |
 | `--no-key` | The host is in open mode and needs no key |
+| `--allow-insecure-key` | Send the key to a plain `http://` host anyway |
 | `--no-verify` | Save without checking the host and key with the server |
+
+A key is never sent over plain `http://` without `--allow-insecure-key`, because anyone on
+the network path could read it. `http://localhost`, `http://127.x.x.x` and `http://[::1]` are
+exempt: that traffic never leaves the machine. The choice is stored with the host.
 
 Without either key option, `wsnap` prompts for the key without echoing it, and needs a
 terminal to do so; with no terminal it stops with exit 1 rather than waiting.

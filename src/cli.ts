@@ -9,6 +9,7 @@ import { loadSettingsFromEnvironment, SettingsError } from './config/env.js';
 import { StoreError } from './config/store.js';
 import { ExitCode, type ExitCodeValue } from './exit-codes.js';
 import { createLogger } from './logger.js';
+import { escapeControlCharacters } from './output.js';
 import { InputTooLongError, InterruptedError } from './prompt.js';
 import { CLI_NAME, ClientError, interruptedResult, localError, usageError } from './results.js';
 
@@ -164,7 +165,7 @@ async function main(argv: string[]): Promise<ExitCodeValue> {
     console.log(JSON.stringify({ ok: succeeded, exitCode: result.exitCode, ...result.data }));
   } else if (result.text !== '' && !(succeeded && quiet)) {
     const write = succeeded ? console.log : console.error;
-    write(result.text);
+    write(escapeControlCharacters(result.text));
   }
   return result.exitCode;
 }

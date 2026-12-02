@@ -42,3 +42,12 @@ describe('parseArgs', () => {
     ]);
   });
 });
+
+describe('an option swallowed as a value', () => {
+  test('a boolean flag taken as a missing value still takes effect, so --json still gets JSON', () => {
+    const parsed = parseArgs(['capture', 'https://example.test', '-o', '--json']);
+    assert.ok(parsed.flags.has('json'));
+    assert.equal(parsed.problems.length, 1);
+    assert.ok(parseArgs(['--host', '-q']).flags.has('quiet'));
+  });
+});

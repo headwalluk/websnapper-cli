@@ -20,7 +20,8 @@ files, high-impact code and public contracts. Its working rules are for Claude C
 `docs/` describes the project's behaviour for operators, API consumers and developers.
 
 This is a Node.js project in TypeScript. The Node floor is `engines.node` in `package.json`.
-`src/config.ts` is the only module that reads the environment or config files. You may run the
+`src/config/env.ts` is the only module that reads the environment, and `src/config/store.ts`
+the only one that reads the host store (`config.json`). You may run the
 project's read-only checks (`npm run typecheck`, `npm run lint`, `npm test`) if dependencies are
 installed; never install, update or remove packages.
 

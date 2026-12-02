@@ -80,6 +80,14 @@ describe('findHost', () => {
     assert.ok('problem' in result);
     assert.match(result.problem, /No configured host matches "other\.example\.org"/);
   });
+  test('a bare name matching a root and a path-prefixed host is ambiguous, not the root', () => {
+    const pair: StoredHost[] = [
+      { url: 'https://snap.example.test', addedAt: ADDED_AT },
+      { url: 'https://snap.example.test/second', addedAt: ADDED_AT },
+    ];
+    assert.match(String((findHost(pair, 'snap.example.test') as { problem: string }).problem), /matches 2 hosts/);
+    assert.deepEqual(findHost(pair, 'https://snap.example.test'), { host: pair[0] });
+  });
 });
 
 describe('maskKey', () => {
@@ -91,8 +99,10 @@ describe('maskKey', () => {
     assert.equal(maskKey('0123456789abcdef'), '…cdef');
   });
 
-  test('a short key shows no suffix', () => {
-    assert.equal(maskKey('wsk_abc'), 'wsk_…');
+  test('a short key shows no suffix, and no prefix either when that would leave under 8 characters hidden', () => {
+    assert.equal(maskKey('wsk_abcdefghi'), 'wsk_…');
+    assert.equal(maskKey('wsk_abc'), '…');
+    assert.equal(maskKey('abc_'), '…');
     assert.equal(maskKey('abc'), '…');
   });
 });

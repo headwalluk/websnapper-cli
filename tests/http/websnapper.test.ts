@@ -68,6 +68,24 @@ describe('fetchViewports', () => {
     assert.deepEqual(await fetchViewports(host, CLIENT), { outcome: { kind: 'unhealthy', detail: 'HTTP 404 without x-websnapper-error' } });
   });
 
+  test('an error page cut off in transit keeps the outcome its headers gave', async () => {
+    fake.handle((unusedRequest, response) => {
+      response.writeHead(403, { 'Content-Type': 'text/html', 'X-Websnapper-Error': 'url_blocked', 'Content-Length': '1000' });
+      response.write('<p>That address', () => response.socket?.destroy());
+    });
+    assert.deepEqual(await fetchViewports(host, CLIENT), { outcome: { kind: 'refused', error: 'url_blocked' } });
+  });
+
+  test('line breaks in a server message are flattened', async () => {
+    fake.handle((unusedRequest, response) => sendWebsnapperError(response, 401, 'unauthorised', 'Unknown\nor revoked\r\n  key.'));
+    assert.deepEqual(await fetchViewports(host, CLIENT), { outcome: { kind: 'bad_key', message: 'Unknown or revoked key.' } });
+  });
+
+  test('a viewport without a label is unhealthy', async () => {
+    fake.handle((unusedRequest, response) => sendJson(response, { viewports: [{ slug: 'desktop', width: 1920, height: 1080 }] }));
+    assert.equal((await fetchViewports(host, CLIENT)).outcome.kind, 'unhealthy');
+  });
+
   test('JSON without a viewports list is unhealthy', async () => {
     fake.handle((unusedRequest, response) => sendJson(response, { hello: 'world' }));
     assert.equal((await fetchViewports(host, CLIENT)).outcome.kind, 'unhealthy');
@@ -97,6 +115,7 @@ describe('checkHealth', () => {
       response.end('ok\n');
     });
     assert.deepEqual(await checkHealth(host, CLIENT), { kind: 'success' });
+    assert.equal(fake.requests.at(-1)?.authorization, undefined, '/health needs no key, so none is sent');
   });
 
   test('websnapper 1.0.2 starting (503 with the header) is busy', async () => {

@@ -20,6 +20,7 @@ const OPTIONS = {
   'key-stdin': { type: 'boolean' },
   'no-key': { type: 'boolean' },
   'no-verify': { type: 'boolean' },
+  'allow-insecure-key': { type: 'boolean' },
 } as const satisfies Record<string, { type: 'string' | 'boolean'; short?: string }>;
 
 export type OptionName = keyof typeof OPTIONS;
@@ -41,6 +42,17 @@ export interface ParsedArgs {
 /** Narrows a token name to a known option. */
 function isOptionName(name: string): name is OptionName {
   return Object.hasOwn(OPTIONS, name);
+}
+
+/** Option names by their one-letter forms. */
+const SHORT_NAMES: Record<string, string> = Object.fromEntries(
+  Object.entries(OPTIONS).flatMap(([name, definition]) => ('short' in definition ? [[definition.short, name]] : [])),
+);
+
+/** The boolean option a swallowed value names (--json, -q), so it still takes effect. */
+function swallowedFlag(value: string): BooleanOptionName | undefined {
+  const name = value.startsWith('--') ? value.slice(2).split('=')[0] ?? '' : SHORT_NAMES[value.slice(1)] ?? '';
+  return isOptionName(name) && OPTIONS[name].type === 'boolean' ? name as BooleanOptionName : undefined;
 }
 
 /** Splits argv into words and options, collecting every problem rather than stopping at the first. */
@@ -70,6 +82,11 @@ export function parseArgs(argv: string[]): ParsedArgs {
     } else if (inlineValue !== true && value.length > 1 && value.startsWith('-')) {
       // Non-strict parsing hands the next option over as this one's value.
       parsed.problems.push(`${rawName} needs a value; got option ${value}. Use ${rawName}=${value} if that is the value.`);
+      // Non-strict parsing consumed it as a value; honour it as well, so --json still gets JSON.
+      const flag = swallowedFlag(value);
+      if (flag !== undefined) {
+        parsed.flags.add(flag);
+      }
     } else if (parsed.strings[name as StringOptionName] !== undefined) {
       parsed.problems.push(`${rawName} is given more than once.`);
     } else {

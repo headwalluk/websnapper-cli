@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
@@ -88,6 +88,17 @@ describe('capture success', () => {
   test('--viewport is passed through', async () => {
     await capture([TARGET, '-o', 'shot.png', '--viewport', 'iphone-11']);
     assert.equal(new URL(first.requests[0]?.path ?? '', 'http://localhost').searchParams.get('viewport'), 'iphone-11');
+  });
+
+  test('the temporary file never touches an existing file or follows a symlink', async () => {
+    await writeFile('shot.png.part', 'not ours');
+    await writeFile('target.txt', 'keep me');
+    await symlink('target.txt', 'link.png.part');
+    await capture([TARGET, '-o', 'shot.png']);
+    await capture([TARGET, '-o', 'link.png']);
+    assert.equal(await readFile('shot.png.part', 'utf8'), 'not ours');
+    assert.equal(await readFile('target.txt', 'utf8'), 'keep me');
+    assert.deepEqual(await filesLeft(), ['link.png', 'link.png.part', 'shot.png', 'shot.png.part', 'target.txt']);
   });
 
   test('an explicit --output replaces an existing file', async () => {
@@ -196,6 +207,16 @@ describe('capture failover', () => {
     const result = await capture([TARGET, '-o', 'shot.png']);
     assert.equal(result.data.retryAfter, 5);
     assert.match(result.text, /Every host is busy or rate limited\. Try again in 5 s\.$/);
+  });
+
+  test('an empty image is a host failure: the next host is tried and no empty file is saved', async () => {
+    await writeFile('shot.png', 'previous screenshot');
+    first.handle((unusedRequest, response) => sendImage(response, Buffer.alloc(0)));
+    second.handle((unusedRequest, response) => sendImage(response, Buffer.alloc(0)));
+    const result = await capture([TARGET, '-o', 'shot.png']);
+    assert.equal(result.exitCode, 4);
+    assert.deepEqual((result.data.attempts as { detail: string }[]).map((attempt) => attempt.detail), ['200 with an empty image', '200 with an empty image']);
+    assert.equal(await readFile('shot.png', 'utf8'), 'previous screenshot');
   });
 
   test('a body cut off mid-stream deletes the .part and fails over', async () => {

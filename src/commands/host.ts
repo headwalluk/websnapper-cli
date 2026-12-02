@@ -1,7 +1,7 @@
 import type { Command, CommandContext, CommandResult } from '../command.js';
 import { keyProblem, loadStore, saveStore } from '../config/store.js';
 import { ExitCode } from '../exit-codes.js';
-import { displayHost, findHost, maskKey, normaliseHostUrl, type StoredHost } from '../hosts.js';
+import { displayHost, findHost, maskKey, normaliseHostUrl, sendsKeyInClear, type StoredHost } from '../hosts.js';
 import { describeOutcome, outcomeFields, type Outcome } from '../http/classify.js';
 import { checkOptions, fetchViewports } from '../http/websnapper.js';
 import { columns, hostCountHeading } from '../output.js';
@@ -39,13 +39,19 @@ function hostAddProblems(context: CommandContext): string[] {
   const operandProblem = singleHostProblem(context.operands, hostAddCommand.usage);
   const keyStdin = context.args.flags.has('key-stdin');
   const noKey = context.args.flags.has('no-key');
+  const allowInsecureKey = context.args.flags.has('allow-insecure-key');
+  const normalised = operandProblem === undefined ? normaliseHostUrl(context.operands[0] ?? '') : undefined;
+  const inClear = normalised !== undefined && 'url' in normalised && sendsKeyInClear(normalised.url);
   if (operandProblem !== undefined) {
     problems.push(operandProblem);
-  } else {
-    const normalised = normaliseHostUrl(context.operands[0] ?? '');
-    if ('problem' in normalised) {
-      problems.push(normalised.problem);
-    }
+  } else if (normalised !== undefined && 'problem' in normalised) {
+    problems.push(normalised.problem);
+  }
+  if (inClear && !noKey && !allowInsecureKey) {
+    problems.push('That is a plain http:// address, so the API key would cross the network unencrypted. '
+      + 'Use https://, --no-key for a host without a key, or --allow-insecure-key to send it anyway.');
+  } else if (allowInsecureKey && (noKey || (normalised !== undefined && 'url' in normalised && !inClear))) {
+    problems.push('--allow-insecure-key applies only to a key for a plain http:// host other than this machine.');
   }
   if (keyStdin && noKey) {
     problems.push('Use --key-stdin or --no-key, not both.');
@@ -64,12 +70,16 @@ async function runHostAdd(context: CommandContext): Promise<CommandResult> {
 
   const normalised = normaliseHostUrl(context.operands[0] ?? '');
   const url = 'url' in normalised ? normalised.url : '';
-  const store = await loadStore(context.settings.configPath, context.currentUid);
+  // Loaded up front so a broken store is reported before the prompt.
+  await loadStore(context.settings.configPath, context.currentUid);
   const key = await readKey(context);
   const badKey = key === undefined ? undefined : keyProblem(key);
-  const existingIndex = store.hosts.findIndex((host) => host.url === url);
-  const existing = store.hosts[existingIndex];
-  const entry: StoredHost = { url, ...(key === undefined ? {} : { key }), addedAt: existing?.addedAt ?? context.now().toISOString() };
+  const entry: StoredHost = {
+    url,
+    ...(key === undefined ? {} : { key }),
+    addedAt: context.now().toISOString(),
+    ...(key !== undefined && context.args.flags.has('allow-insecure-key') ? { allowInsecureKey: true as const } : {}),
+  };
   const verify = !context.args.flags.has('no-verify');
   const verification = badKey === undefined && verify ? (await fetchViewports(entry, checkOptions(context.client))).outcome : undefined;
   let result: CommandResult;
@@ -79,15 +89,21 @@ async function runHostAdd(context: CommandContext): Promise<CommandResult> {
   } else if (verification !== undefined && verification.kind !== 'success') {
     result = verifyFailure(url, verification);
   } else {
-    const hosts = existing === undefined ? [...store.hosts, entry] : store.hosts.map((host, index) => (index === existingIndex ? entry : host));
-    await saveStore(context.settings.configPath, { ...store, hosts });
-    result = {
-      exitCode: ExitCode.success,
-      data: { host: url, verified: verify, replaced: existing !== undefined },
-      text: 'Configured',
-    };
+    const replaced = await saveHost(context, entry);
+    result = { exitCode: ExitCode.success, data: { host: url, verified: verify, replaced }, text: 'Configured' };
   }
   return result;
+}
+
+/** Re-reads the store and adds the entry, or replaces the host in place keeping its addedAt; true when replaced. */
+async function saveHost(context: CommandContext, entry: StoredHost): Promise<boolean> {
+  // Read again after the prompt and the check, so a host command that ran meanwhile isn't undone.
+  const store = await loadStore(context.settings.configPath, context.currentUid);
+  const existing = store.hosts.find((host) => host.url === entry.url);
+  const saved = existing === undefined ? entry : { ...entry, addedAt: existing.addedAt };
+  const hosts = existing === undefined ? [...store.hosts, saved] : store.hosts.map((host) => (host === existing ? saved : host));
+  await saveStore(context.settings.configPath, { ...store, hosts });
+  return existing !== undefined;
 }
 
 /** The result when the host fails the /v1/viewports check: nothing saved, exit 4. */
@@ -142,8 +158,8 @@ async function runHostRemove(context: CommandContext): Promise<CommandResult> {
 export const hostAddCommand: Command = {
   path: ['host', 'add'],
   summary: 'Add a host, or replace its key. Checks the key first.',
-  usage: 'wsnap host add <host> [--key-stdin | --no-key] [--no-verify]',
-  options: ['key-stdin', 'no-key', 'no-verify'],
+  usage: 'wsnap host add <host> [--key-stdin | --no-key] [--allow-insecure-key] [--no-verify]',
+  options: ['key-stdin', 'no-key', 'allow-insecure-key', 'no-verify'],
   run: runHostAdd,
 };
 

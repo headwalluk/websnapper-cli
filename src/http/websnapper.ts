@@ -45,12 +45,26 @@ export function routeUrl(host: StoredHost, route: string, query?: URLSearchParam
   return url;
 }
 
-/** Request headers for a host: the bearer key when it has one. */
-export function requestHeaders(host: StoredHost, options: ClientOptions): Record<string, string> {
+/** Request headers for a host: the bearer key when it has one and the route needs it. */
+export function requestHeaders(host: StoredHost, options: ClientOptions, sendKey = true): Record<string, string> {
   return {
     'User-Agent': options.userAgent,
-    ...(host.key === undefined ? {} : { Authorization: `Bearer ${host.key}` }),
+    ...(host.key === undefined || !sendKey ? {} : { Authorization: `Bearer ${host.key}` }),
   };
+}
+
+/** Reads an error page for its message; a page cut off in transit just has none. */
+async function readErrorPage(response: HttpResponse): Promise<string> {
+  let html = '';
+  try {
+    html = await readBodyText(response.body, ERROR_BODY_LIMIT_BYTES);
+  } catch (error) {
+    // The status and header already decided the outcome; only the explanation is lost.
+    if (!(error instanceof NetworkError)) {
+      throw error;
+    }
+  }
+  return html;
 }
 
 /** Adds the error page's message to an outcome, only when websnapper itself sent the page. */
@@ -72,7 +86,7 @@ async function openRoute(host: StoredHost, route: string, expected: Expected, op
   try {
     const response = await request({
       url: routeUrl(host, route, query),
-      headers: requestHeaders(host, options),
+      headers: requestHeaders(host, options, route !== ROUTES.health),
       connectTimeoutMs: options.connectTimeoutMs,
       timeoutMs: options.timeoutMs,
       ...(options.lookup === undefined ? {} : { lookup: options.lookup }),
@@ -82,7 +96,7 @@ async function openRoute(host: StoredHost, route: string, expected: Expected, op
     const outcome = classifyResponse(response.status, response.headers, expected);
     result = outcome.kind === 'success'
       ? { outcome, response }
-      : { outcome: withMessage(outcome, response.headers, await readBodyText(response.body, ERROR_BODY_LIMIT_BYTES)) };
+      : { outcome: withMessage(outcome, response.headers, await readErrorPage(response)) };
   } catch (error) {
     if (!(error instanceof NetworkError)) {
       throw error;
@@ -147,7 +161,7 @@ export function snapshotMetadata(headers: IncomingHttpHeaders): SnapshotMetadata
 export async function checkHealth(host: StoredHost, options: ClientOptions): Promise<Outcome> {
   const { outcome, body } = await getRoute(host, ROUTES.health, 'text', options);
   return outcome.kind === 'success' && body?.trim() !== HEALTH_OK_BODY
-    ? { kind: 'unhealthy', detail: `/health answered 200 "${body?.trim().slice(0, 40)}"` }
+    ? { kind: 'unhealthy', detail: `/health answered 200 "${body?.replace(/\s+/g, ' ').trim().slice(0, 40)}"` }
     : outcome;
 }
 
@@ -156,7 +170,7 @@ function isViewportList(value: unknown): value is { viewports: Viewport[] } {
   const viewports = (value as { viewports?: unknown } | null)?.viewports;
   return Array.isArray(viewports) && viewports.every((viewport: unknown) => {
     const entry = viewport as Partial<Viewport> | null;
-    return typeof entry?.slug === 'string' && typeof entry.width === 'number' && typeof entry.height === 'number';
+    return typeof entry?.slug === 'string' && typeof entry.label === 'string' && typeof entry.width === 'number' && typeof entry.height === 'number';
   });
 }
 

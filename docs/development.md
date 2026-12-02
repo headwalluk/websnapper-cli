@@ -9,6 +9,7 @@ npm ci
 npm run check            # typecheck, lint, tests: run before calling work done
 npm run wsnap -- status  # run the CLI from source through tsx
 npm run build            # compile to dist/, which bin/wsnap runs
+npm link                 # optional: put this checkout's wsnap on your PATH
 ```
 
 There are no runtime dependencies, and new ones need a strong case: HTTP, argument parsing,
@@ -41,7 +42,7 @@ Every request to a host ends as one outcome, decided by `src/http/classify.ts`:
 | Connection failed or timed out, before or during the body | `unreachable` | yes |
 | Any status **without** an `X-Websnapper-Error` header | `unhealthy` | yes |
 | 200 with the content type the route promises | `success` | |
-| 200 with any other content type | `unhealthy` | yes |
+| 200 with any other content type, or an empty image | `unhealthy` | yes |
 | 401 `unauthorised` | `bad_key` | yes |
 | 429 `rate_limited` | `rate_limited` | yes |
 | 503 `unavailable` | `busy` | yes |
@@ -51,7 +52,9 @@ Every request to a host ends as one outcome, decided by `src/http/classify.ts`:
 
 The header decides whether websnapper sent the response at all. A reverse proxy answers 502
 when websnapper is down, the same status websnapper uses for a failed target, so the status
-alone can't tell them apart. An error page's text is shown only when the header is present.
+alone can't tell them apart. An error page's text is shown only when the header is present. If
+an error page is cut off in transit, the outcome its status and header gave stands; only the
+message is lost.
 
 Target failures and refusals are never retried on another host: the same request would fail
 the same way everywhere, and the server counts 400 and 403 towards a temporary ban.
@@ -69,5 +72,14 @@ appears in these docs.
 
 ## Releases
 
+Published to npm as `@headwall/websnapper-cli`. The package holds `bin/`, `dist/` (without
+source maps), `CHANGELOG.md`, `README.md` and `LICENSE`; `npm pack --dry-run` lists it.
+`prepack` rebuilds `dist/` from empty, so nothing stale ships, and `prepublishOnly` runs
+`npm run check`.
+
 Before a release: `npm outdated`, and `npm audit --omit=dev` must be clean. Versions follow
 semantic versioning, and [CHANGELOG.md](../CHANGELOG.md) is kept up to date in each change.
+
+1. Move the `[Unreleased]` entries under the new version and date; bump `package.json`
+2. Commit, tag `vX.Y.Z`, push the commit and the tag
+3. `npm publish`, then a GitHub release from the tag with the changelog entry as notes

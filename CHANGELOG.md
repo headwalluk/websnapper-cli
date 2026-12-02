@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-02
+
+First release, published to npm as `@headwall/websnapper-cli`:
+`npm install -g @headwall/websnapper-cli@latest`.
+
 ### Added
 
 - Project scaffold: `wsnap help` and `wsnap version`, `--json` output, option parsing that
@@ -18,13 +23,17 @@ All notable changes to this project are documented here. The format is based on
 - `wsnap host list`: hosts in failover order, keys masked (`wsk_…a1b2`)
 - `wsnap host remove <host>`: by URL or bare host name
 - The host store is written atomically, mode `0600` in a `0700` directory, and is refused if
-  other users can access it or it belongs to another user
+  other users can access it or change its directory, if it belongs to another user, or if it
+  is a symbolic link
+- A key is not sent over plain `http://` (other than to this machine) unless the host was
+  added with `--allow-insecure-key`. `/health` is always asked without the key
 - Each command rejects options that don't apply to it
 - `wsnap capture <url>`: takes a screenshot with the first working host, passing through every
   `/v1/snapshot` option. Fails over to the next host only when a host is down, busy, rate
   limited, rejects the key or cuts the image off; a failed or refused target stops at once
-  (exit 2 or 3). Writes to `<path>.part` and renames it on success, so a failed or interrupted
-  capture never leaves a partial file. Without `--output`, names the file
+  (exit 2 or 3). Writes to a new temporary file beside the output and renames it on success, so
+  a failed or interrupted capture never leaves a partial file. An empty image counts as a
+  failed host. Without `--output`, names the file
   `wsnap-<host>-<date>-<time>.<ext>` and never overwrites one. `--output -` writes to stdout
 - Combinations the server would refuse (`--quality` with `--format png`, `--width` alone,
   `--viewport` with a size) are caught before any request is made
@@ -36,5 +45,10 @@ All notable changes to this project are documented here. The format is based on
 - Ctrl-C stops requests in flight, deletes any `.part` file and exits 130
 - Documentation in `docs/`: getting started, command reference with exit codes, configuration,
   JSON output for scripts and agents, development
+- Control characters in text from a server are shown escaped, so they can't affect the
+  terminal
 - `--json` still writes one object if `wsnap` hits a bug (`unexpected_error`, details on
   stderr), and a failed `host add` check always has a `message`
+
+[Unreleased]: https://github.com/headwalluk/websnapper-cli/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/headwalluk/websnapper-cli/releases/tag/v1.0.0

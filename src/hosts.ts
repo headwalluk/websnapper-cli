@@ -6,6 +6,8 @@ export interface StoredHost {
   key?: string;
   /** ISO 8601 time the host was first added. */
   addedAt: string;
+  /** The user agreed to send the key over plain http:// (host add --allow-insecure-key). */
+  allowInsecureKey?: true;
 }
 
 export type NormaliseResult = { url: string } | { problem: string };
@@ -18,9 +20,11 @@ const TRAILING_SLASHES_PATTERN = /\/+$/;
 const KEY_PREFIX_SEPARATOR = '_';
 const KEY_PREFIX_MAXIMUM_LENGTH = 8;
 const KEY_VISIBLE_SUFFIX_LENGTH = 4;
-/** Keys shorter than this show no suffix, so the mask never gives most of a short key away. */
-const KEY_MINIMUM_LENGTH_FOR_SUFFIX = 12;
+/** The mask always hides at least this many characters, dropping the suffix and then the prefix to do so. */
+const KEY_MINIMUM_HIDDEN_LENGTH = 8;
 const KEY_MASK = '…';
+const LOOPBACK_HOSTNAMES: readonly string[] = ['localhost', '[::1]'];
+const LOOPBACK_IPV4_PATTERN = /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 
 /** Normalises a host name or URL: a bare host means https://, an explicit http(s) URL keeps its port and path. */
 export function normaliseHostUrl(input: string): NormaliseResult {
@@ -60,12 +64,13 @@ export function findHost(hosts: readonly StoredHost[], query: string): FindResul
   });
   let result: FindResult;
 
-  if (exact !== undefined) {
+  // A bare name matching several hosts is ambiguous even when one of them is its https:// root.
+  if (byName.length > 1) {
+    result = { problem: `"${query}" matches ${byName.length} hosts: ${byName.map((host) => host.url).join(', ')}. Give the full URL.` };
+  } else if (exact !== undefined) {
     result = { host: exact };
   } else if (byName.length === 1 && byName[0] !== undefined) {
     result = { host: byName[0] };
-  } else if (byName.length > 1) {
-    result = { problem: `"${query}" matches ${byName.length} hosts: ${byName.map((host) => host.url).join(', ')}. Give the full URL.` };
   } else {
     result = { problem: `No configured host matches "${query}". "wsnap host list" shows them.` };
   }
@@ -75,7 +80,20 @@ export function findHost(hosts: readonly StoredHost[], query: string): FindResul
 /** Masks an API key for display: its prefix, an ellipsis and the last four characters. */
 export function maskKey(key: string): string {
   const separatorAt = key.indexOf(KEY_PREFIX_SEPARATOR);
-  const prefix = separatorAt >= 0 && separatorAt < KEY_PREFIX_MAXIMUM_LENGTH ? key.slice(0, separatorAt + 1) : '';
-  const suffix = key.length >= KEY_MINIMUM_LENGTH_FOR_SUFFIX ? key.slice(-KEY_VISIBLE_SUFFIX_LENGTH) : '';
+  const fullPrefix = separatorAt >= 0 && separatorAt < KEY_PREFIX_MAXIMUM_LENGTH ? key.slice(0, separatorAt + 1) : '';
+  const withSuffix = key.length - fullPrefix.length - KEY_VISIBLE_SUFFIX_LENGTH >= KEY_MINIMUM_HIDDEN_LENGTH;
+  const prefix = withSuffix || key.length - fullPrefix.length >= KEY_MINIMUM_HIDDEN_LENGTH ? fullPrefix : '';
+  const suffix = withSuffix ? key.slice(-KEY_VISIBLE_SUFFIX_LENGTH) : '';
   return `${prefix}${KEY_MASK}${suffix}`;
+}
+
+/** True for localhost, 127.x.x.x and [::1], where plain http:// never leaves the machine. */
+export function isLoopbackHost(url: string): boolean {
+  const { hostname } = new URL(url);
+  return LOOPBACK_HOSTNAMES.includes(hostname) || LOOPBACK_IPV4_PATTERN.test(hostname);
+}
+
+/** True when a key for this host would cross the network unencrypted: http:// to anything but loopback. */
+export function sendsKeyInClear(url: string): boolean {
+  return new URL(url).protocol === 'http:' && !isLoopbackHost(url);
 }

@@ -20,6 +20,7 @@ Runtime dependencies: none.
 - `npm run check`: typecheck, lint, tests. The gate before saying work is done
 - `npm run wsnap -- <args>`: run the CLI from source through `tsx`
 - `npm run build`: compile to `dist/`, which `bin/wsnap` imports
+- Published to npm as `@headwall/websnapper-cli`; `npm pack --dry-run` shows what ships
 
 ## Layout
 
