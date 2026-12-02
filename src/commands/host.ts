@@ -2,6 +2,8 @@ import type { Command, CommandContext, CommandResult } from '../command.js';
 import { keyProblem, loadStore, saveStore } from '../config/store.js';
 import { ExitCode } from '../exit-codes.js';
 import { displayHost, findHost, maskKey, normaliseHostUrl, type StoredHost } from '../hosts.js';
+import { describeOutcome, outcomeFields, type Outcome } from '../http/classify.js';
+import { checkOptions, fetchViewports } from '../http/websnapper.js';
 import { readAllInput, readHiddenLine } from '../prompt.js';
 import { localError, usageError } from '../results.js';
 
@@ -65,23 +67,43 @@ async function runHostAdd(context: CommandContext): Promise<CommandResult> {
   const store = await loadStore(context.settings.configPath, context.currentUid);
   const key = await readKey(context);
   const badKey = key === undefined ? undefined : keyProblem(key);
+  const existingIndex = store.hosts.findIndex((host) => host.url === url);
+  const existing = store.hosts[existingIndex];
+  const entry: StoredHost = { url, ...(key === undefined ? {} : { key }), addedAt: existing?.addedAt ?? context.now().toISOString() };
+  const verify = !context.args.flags.has('no-verify');
+  const verification = badKey === undefined && verify ? (await fetchViewports(entry, checkOptions(context.client))).outcome : undefined;
   let result: CommandResult;
 
   if (badKey !== undefined) {
     result = usageError([badKey]);
+  } else if (verification !== undefined && verification.kind !== 'success') {
+    result = verifyFailure(url, verification);
   } else {
-    const existingIndex = store.hosts.findIndex((host) => host.url === url);
-    const existing = store.hosts[existingIndex];
-    const entry: StoredHost = { url, ...(key === undefined ? {} : { key }), addedAt: existing?.addedAt ?? context.now().toISOString() };
     const hosts = existing === undefined ? [...store.hosts, entry] : store.hosts.map((host, index) => (index === existingIndex ? entry : host));
     await saveStore(context.settings.configPath, { ...store, hosts });
     result = {
       exitCode: ExitCode.success,
-      data: { host: url, verified: false, replaced: existing !== undefined },
+      data: { host: url, verified: verify, replaced: existing !== undefined },
       text: 'Configured',
     };
   }
   return result;
+}
+
+/** The result when the host fails the /v1/viewports check: nothing saved, exit 4. */
+function verifyFailure(url: string, outcome: Outcome): CommandResult {
+  const lines = [`Not saved. ${displayHost(url)}: ${describeOutcome(outcome)}`];
+  if ('message' in outcome && outcome.message !== undefined) {
+    lines.push(`The server said: ${outcome.message}`);
+  }
+  if (outcome.kind !== 'bad_key') {
+    lines.push('Use --no-verify to save it anyway.');
+  }
+  return {
+    exitCode: ExitCode.noHost,
+    data: { error: 'verify_failed', host: url, outcome: outcome.kind, ...outcomeFields(outcome) },
+    text: lines.join('\n'),
+  };
 }
 
 /** Lists configured hosts in failover order, with keys masked. */
@@ -122,8 +144,8 @@ async function runHostRemove(context: CommandContext): Promise<CommandResult> {
 
 export const hostAddCommand: Command = {
   path: ['host', 'add'],
-  summary: 'Add a host, or replace its key.',
-  usage: 'wsnap host add <host> [--key-stdin | --no-key]',
+  summary: 'Add a host, or replace its key. Checks the key first.',
+  usage: 'wsnap host add <host> [--key-stdin | --no-key] [--no-verify]',
   options: ['key-stdin', 'no-key', 'no-verify'],
   run: runHostAdd,
 };

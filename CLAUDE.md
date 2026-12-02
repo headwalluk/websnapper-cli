@@ -27,5 +27,7 @@ Runtime dependencies: none.
   `src/exit-codes.ts`; `src/commands/*.ts` one file per command group; `src/hosts.ts` host URLs
 - `src/config/env.ts` settings, the only `process.env` reader; `src/config/store.ts` the host
   store, `config.json`
-- `src/http/` the only code that makes HTTP requests, lint-enforced (from M3)
+- `src/http/` the only code that makes HTTP requests, lint-enforced: `request.ts` (timeouts),
+  `classify.ts` (response → outcome), `websnapper.ts` (routes)
+- `tests/helpers/fake-websnapper.ts` a local stand-in server; tests never touch the network
 - `tests/` `node:test` through `tsx`

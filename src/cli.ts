@@ -96,6 +96,7 @@ async function runCommand(command: Command, args: ParsedArgs): Promise<CommandRe
       operands: args.words.slice(command.path.length),
       args,
       settings,
+      client: { connectTimeoutMs: settings.connectTimeoutMs, timeoutMs: settings.timeoutMs, userAgent: `${CLI_NAME}/${packageVersion()}` },
       stdin: process.stdin,
       stderr: process.stderr,
       now: () => new Date(),

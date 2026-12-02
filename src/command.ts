@@ -2,6 +2,7 @@ import type { Writable } from 'node:stream';
 import type { OptionName, ParsedArgs } from './args.js';
 import type { Settings } from './config/env.js';
 import type { ExitCodeValue } from './exit-codes.js';
+import type { ClientOptions } from './http/websnapper.js';
 import type { KeyInput } from './prompt.js';
 
 /** What a command produces: an exit code, the --json fields, and the human text. */
@@ -16,6 +17,8 @@ export interface CommandContext {
   operands: string[];
   args: ParsedArgs;
   settings: Settings;
+  /** Timeouts and User-Agent for requests to hosts, from settings. */
+  client: ClientOptions;
   stdin: KeyInput;
   stderr: Writable;
   now: () => Date;

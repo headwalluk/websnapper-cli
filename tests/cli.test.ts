@@ -105,7 +105,7 @@ describe('wsnap', () => {
   });
 
   test('host add with --key-stdin, then host list --json, never shows the key', async () => {
-    const added = await runCli(['host', 'add', 'snap.example.com', '--key-stdin'], { stdin: `${KEY}\n` });
+    const added = await runCli(['host', 'add', 'snap.example.com', '--key-stdin', '--no-verify'], { stdin: `${KEY}\n` });
     assert.deepEqual(added, { exitCode: 0, stdout: 'Configured\n', stderr: '' });
     const listed = await runCli(['--json', 'host', 'list']);
     assert.equal(listed.exitCode, 0);

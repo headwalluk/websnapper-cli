@@ -1,0 +1,130 @@
+import type { IncomingHttpHeaders } from 'node:http';
+import type { LookupFunction } from 'node:net';
+import type { StoredHost } from '../hosts.js';
+import { classifyNetworkError, classifyResponse, ERROR_HEADER, errorPageMessage, type Expected, type Outcome } from './classify.js';
+import { NetworkError, readBodyText, request } from './request.js';
+
+/** How to reach hosts: timeouts, the User-Agent, and (tests only) a DNS stand-in. */
+export interface ClientOptions {
+  connectTimeoutMs: number;
+  timeoutMs: number;
+  userAgent: string;
+  lookup?: LookupFunction;
+}
+
+export interface Viewport {
+  slug: string;
+  label: string;
+  width: number;
+  height: number;
+  [field: string]: unknown;
+}
+
+export interface RouteResult {
+  outcome: Outcome;
+  /** The body as text, for a successful JSON or text route. */
+  body?: string;
+}
+
+export const ROUTES = { health: '/health', viewports: '/v1/viewports', snapshot: '/v1/snapshot' } as const;
+const ERROR_BODY_LIMIT_BYTES = 64 * 1024;
+const SMALL_BODY_LIMIT_BYTES = 1024 * 1024;
+const HEALTH_OK_BODY = 'ok';
+
+/** The full URL of a route on a host, keeping the host's path prefix. */
+export function routeUrl(host: StoredHost, route: string, query?: URLSearchParams): URL {
+  const url = new URL(`${host.url}${route}`);
+  if (query !== undefined) {
+    url.search = query.toString();
+  }
+  return url;
+}
+
+/** Request headers for a host: the bearer key when it has one. */
+export function requestHeaders(host: StoredHost, options: ClientOptions): Record<string, string> {
+  return {
+    'User-Agent': options.userAgent,
+    ...(host.key === undefined ? {} : { Authorization: `Bearer ${host.key}` }),
+  };
+}
+
+/** Adds the error page's message to an outcome, only when websnapper itself sent the page. */
+function withMessage(outcome: Outcome, headers: IncomingHttpHeaders, html: string): Outcome {
+  const message = headers[ERROR_HEADER] === undefined ? undefined : errorPageMessage(html);
+  return message === undefined || outcome.kind === 'success' || outcome.kind === 'unreachable' ? outcome : { ...outcome, message };
+}
+
+/** GETs a small route on a host, classifies it and reads its body. Never throws for network failures. */
+export async function getRoute(host: StoredHost, route: string, expected: Expected, options: ClientOptions): Promise<RouteResult> {
+  let headersReceived = false;
+  let result: RouteResult;
+  try {
+    const response = await request({
+      url: routeUrl(host, route),
+      headers: requestHeaders(host, options),
+      connectTimeoutMs: options.connectTimeoutMs,
+      timeoutMs: options.timeoutMs,
+      ...(options.lookup === undefined ? {} : { lookup: options.lookup }),
+    });
+    headersReceived = true;
+    const outcome = classifyResponse(response.status, response.headers, expected);
+    const body = await readBodyText(response.body, outcome.kind === 'success' ? SMALL_BODY_LIMIT_BYTES : ERROR_BODY_LIMIT_BYTES);
+    result = outcome.kind === 'success' ? { outcome, body } : { outcome: withMessage(outcome, response.headers, body) };
+  } catch (error) {
+    if (!(error instanceof NetworkError)) {
+      throw error;
+    }
+    result = { outcome: classifyNetworkError(error, headersReceived) };
+  }
+  return result;
+}
+
+/** Checks /health: success only for 200 "ok". */
+export async function checkHealth(host: StoredHost, options: ClientOptions): Promise<Outcome> {
+  const { outcome, body } = await getRoute(host, ROUTES.health, 'text', options);
+  return outcome.kind === 'success' && body?.trim() !== HEALTH_OK_BODY
+    ? { kind: 'unhealthy', detail: `/health answered 200 "${body?.trim().slice(0, 40)}"` }
+    : outcome;
+}
+
+/** True for a parsed /v1/viewports body. */
+function isViewportList(value: unknown): value is { viewports: Viewport[] } {
+  const viewports = (value as { viewports?: unknown } | null)?.viewports;
+  return Array.isArray(viewports) && viewports.every((viewport: unknown) => {
+    const entry = viewport as Partial<Viewport> | null;
+    return typeof entry?.slug === 'string' && typeof entry.width === 'number' && typeof entry.height === 'number';
+  });
+}
+
+export interface ViewportsResult {
+  outcome: Outcome;
+  viewports?: Viewport[];
+}
+
+/** Parses a /v1/viewports body; a body that isn't a viewport list makes the host unhealthy. */
+function parseViewports(body: string): ViewportsResult {
+  let result: ViewportsResult;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    result = isViewportList(parsed)
+      ? { outcome: { kind: 'success' }, viewports: parsed.viewports }
+      : { outcome: { kind: 'unhealthy', detail: '/v1/viewports sent JSON without a viewports list' } };
+  } catch (error) {
+    result = { outcome: { kind: 'unhealthy', detail: `/v1/viewports sent invalid JSON: ${(error as Error).message}` } };
+  }
+  return result;
+}
+
+/** Fetches /v1/viewports, which also proves the key works. */
+export async function fetchViewports(host: StoredHost, options: ClientOptions): Promise<ViewportsResult> {
+  const { outcome, body } = await getRoute(host, ROUTES.viewports, 'json', options);
+  return outcome.kind === 'success' ? parseViewports(body ?? '') : { outcome };
+}
+
+/** Overall timeout for checks (status, test, host add): short, since nothing renders. */
+export const CHECK_TIMEOUT_MS = 10_000;
+
+/** Client options for a check: the configured timeouts, capped at CHECK_TIMEOUT_MS overall. */
+export function checkOptions(options: ClientOptions): ClientOptions {
+  return { ...options, timeoutMs: Math.min(options.timeoutMs, CHECK_TIMEOUT_MS) };
+}
