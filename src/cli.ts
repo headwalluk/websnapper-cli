@@ -1,14 +1,24 @@
 import { readFileSync } from 'node:fs';
 import { GLOBAL_OPTIONS, givenOptions, parseArgs, type ParsedArgs } from './args.js';
 import type { Command, CommandResult } from './command.js';
+import { captureCommand } from './commands/capture.js';
 import { hostAddCommand, hostListCommand, hostRemoveCommand } from './commands/host.js';
+import { statusCommand, testCommand } from './commands/status.js';
+import { viewportsCommand } from './commands/viewports.js';
 import { loadSettingsFromEnvironment, SettingsError } from './config/env.js';
 import { StoreError } from './config/store.js';
 import { ExitCode, type ExitCodeValue } from './exit-codes.js';
+import { createLogger } from './logger.js';
 import { InputTooLongError, InterruptedError } from './prompt.js';
-import { CLI_NAME, localError, usageError } from './results.js';
+import { CLI_NAME, interruptedResult, localError, usageError } from './results.js';
 
-const COMMANDS: readonly Command[] = [hostAddCommand, hostListCommand, hostRemoveCommand];
+const COMMANDS: readonly Command[] = [
+  captureCommand, statusCommand, testCommand, viewportsCommand, hostAddCommand, hostListCommand, hostRemoveCommand,
+];
+const INTERRUPTED_MESSAGE = 'Interrupted.';
+
+/** Aborted by the first Ctrl-C; requests in flight stop and the command reports exit 130. */
+const interruption = new AbortController();
 const BUILT_IN_COMMANDS = [
   { name: 'help', summary: 'Show this help, or a command\'s usage.' },
   { name: 'version', summary: 'Show the version.' },
@@ -80,7 +90,7 @@ function errorResult(error: unknown): CommandResult {
   } else if (error instanceof InputTooLongError) {
     result = usageError([error.message]);
   } else if (error instanceof InterruptedError) {
-    result = { exitCode: ExitCode.interrupted, data: { error: 'interrupted', message: error.message }, text: error.message };
+    result = interruptedResult(error.message);
   } else {
     throw error;
   }
@@ -96,14 +106,26 @@ async function runCommand(command: Command, args: ParsedArgs): Promise<CommandRe
       operands: args.words.slice(command.path.length),
       args,
       settings,
-      client: { connectTimeoutMs: settings.connectTimeoutMs, timeoutMs: settings.timeoutMs, userAgent: `${CLI_NAME}/${packageVersion()}` },
+      client: {
+        connectTimeoutMs: settings.connectTimeoutMs,
+        timeoutMs: settings.timeoutMs,
+        userAgent: `${CLI_NAME}/${packageVersion()}`,
+        signal: interruption.signal,
+      },
       stdin: process.stdin,
+      stdout: process.stdout,
       stderr: process.stderr,
+      signal: interruption.signal,
+      logger: createLogger({ level: settings.logLevel, tag: CLI_NAME }),
       now: () => new Date(),
       currentUid: process.getuid?.(),
     });
   } catch (error) {
     result = errorResult(error);
+  }
+  // Whatever an interrupted command made of its aborted requests, Ctrl-C is what happened.
+  if (interruption.signal.aborted && result.exitCode !== ExitCode.success) {
+    result = interruptedResult(INTERRUPTED_MESSAGE);
   }
   return result;
 }
@@ -149,6 +171,11 @@ process.stdout.on('error', (error: NodeJS.ErrnoException) => {
     process.exit(ExitCode.brokenPipe);
   }
   throw error;
+});
+
+// once: a second Ctrl-C gets the default behaviour and ends the process, should a command not stop.
+process.once('SIGINT', () => {
+  interruption.abort();
 });
 
 // Never process.exit() here: it drops output still queued for a pipe.

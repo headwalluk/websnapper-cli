@@ -4,12 +4,12 @@ import { ExitCode } from '../exit-codes.js';
 import { displayHost, findHost, maskKey, normaliseHostUrl, type StoredHost } from '../hosts.js';
 import { describeOutcome, outcomeFields, type Outcome } from '../http/classify.js';
 import { checkOptions, fetchViewports } from '../http/websnapper.js';
+import { columns, hostCountHeading } from '../output.js';
 import { readAllInput, readHiddenLine } from '../prompt.js';
 import { localError, usageError } from '../results.js';
 
 const KEY_PROMPT = 'Enter your API key (not shown): ';
 const NO_KEY_LABEL = '(no key)';
-const COLUMN_GAP = '   ';
 
 /** Checks there is exactly one host operand; returns a problem otherwise. */
 function singleHostProblem(operands: string[], usage: string): string | undefined {
@@ -112,14 +112,11 @@ async function runHostList(context: CommandContext): Promise<CommandResult> {
     return usageError([`host list takes no arguments; got: ${context.operands.join(' ')}.`]);
   }
   const { hosts } = await loadStore(context.settings.configPath, context.currentUid);
-  const names = hosts.map((host) => displayHost(host.url));
-  const width = Math.max(0, ...names.map((name) => name.length));
-  const lines = hosts.map((host, index) => `${(names[index] ?? '').padEnd(width)}${COLUMN_GAP}${host.key === undefined ? NO_KEY_LABEL : maskKey(host.key)}`);
-  const heading = hosts.length === 0 ? 'No hosts configured' : `${hosts.length === 1 ? 'One host' : `${hosts.length} hosts`} configured:`;
+  const lines = columns(hosts.map((host) => [displayHost(host.url), host.key === undefined ? NO_KEY_LABEL : maskKey(host.key)]));
   return {
     exitCode: ExitCode.success,
     data: { hosts: hosts.map((host) => ({ url: host.url, key: host.key === undefined ? null : maskKey(host.key), addedAt: host.addedAt })) },
-    text: [heading, ...lines].join('\n'),
+    text: [hostCountHeading(hosts.length), ...lines].join('\n'),
   };
 }
 

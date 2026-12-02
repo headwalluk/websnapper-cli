@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { mkdtemp, readFileSync, rm } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import { existsSync, mkdtemp, readdirSync, readFileSync, rm, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { IMAGE_BYTES, sendImage, startFakeWebsnapper } from './helpers/fake-websnapper.js';
 
 const CLI_PATH = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+/** Absolute, so a child running in another directory still finds tsx. */
+const TSX_LOADER = import.meta.resolve('tsx');
 const PACKAGE_VERSION = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 const KEY = 'wsk_0123456789abcdefa1b2';
 
@@ -23,7 +26,7 @@ let configPath = '';
 /** Runs the CLI source through tsx in a child process with only the given environment and stdin. */
 function runCli(args: string[], options: { env?: Record<string, string>; stdin?: string } = {}): Promise<RunResult> {
   return new Promise((resolve) => {
-    const child = execFile(process.execPath, ['--import', 'tsx', CLI_PATH, ...args],
+    const child = execFile(process.execPath, ['--import', TSX_LOADER, CLI_PATH, ...args],
       { env: { PATH: '', WSNAP_CONFIG: configPath, ...options.env } },
       (error, stdout, stderr) => {
         resolve({ exitCode: typeof error?.code === 'number' ? error.code : 0, stdout, stderr });
@@ -123,5 +126,85 @@ describe('wsnap', () => {
   test('--quiet silences success output', async () => {
     const result = await runCli(['-q', 'host', 'remove', 'snap.example.com']);
     assert.deepEqual(result, { exitCode: 0, stdout: '', stderr: '' });
+  });
+});
+
+const SIGINT_EXIT_CODE = 130;
+const PART_FILE_WAIT_MS = 5000;
+const POLL_INTERVAL_MS = 20;
+
+/** Resolves once the file exists and has content, or rejects after PART_FILE_WAIT_MS. */
+async function waitForContent(filePath: string): Promise<void> {
+  const deadline = Date.now() + PART_FILE_WAIT_MS;
+  while (!(existsSync(filePath) && statSync(filePath).size > 0)) {
+    if (Date.now() > deadline) {
+      throw new Error(`${filePath} never got any content.`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
+  }
+}
+
+describe('wsnap capture', () => {
+  test('-o - writes the raw image bytes to stdout and nothing to stderr', async () => {
+    const fake = await startFakeWebsnapper();
+    try {
+      fake.handle((unusedRequest, response) => sendImage(response));
+      await runCli(['host', 'add', fake.url, '--no-key', '--no-verify']);
+      const result = await new Promise<{ exitCode: number; stdout: Buffer; stderr: string }>((resolve) => {
+        execFile(process.execPath, ['--import', TSX_LOADER, CLI_PATH, 'capture', 'https://example.com/', '-o', '-'],
+          { env: { PATH: '', WSNAP_CONFIG: configPath }, encoding: 'buffer' },
+          (error, stdout, stderr) => {
+            resolve({ exitCode: typeof error?.code === 'number' ? error.code : 0, stdout, stderr: stderr.toString() });
+          });
+      });
+      assert.deepEqual(result, { exitCode: 0, stdout: IMAGE_BYTES, stderr: '' });
+    } finally {
+      await runCli(['host', 'remove', fake.url]);
+      await fake.close();
+    }
+  });
+
+  test('Ctrl-C mid-download exits 130 and leaves no .part file', async () => {
+    const fake = await startFakeWebsnapper();
+    const workDirectory = await promisify(mkdtemp)(path.join(temporaryDirectory, 'work-'));
+    try {
+      fake.handle((unusedRequest, response) => {
+        // Half an image, then nothing: the download stalls until interrupted.
+        response.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': '100000' });
+        response.write(IMAGE_BYTES);
+      });
+      await runCli(['host', 'add', fake.url, '--no-key', '--no-verify']);
+      const child = spawn(process.execPath, ['--import', TSX_LOADER, CLI_PATH, 'capture', 'https://example.com/', '-o', 'shot.png'],
+        { cwd: workDirectory, env: { PATH: '', WSNAP_CONFIG: configPath } });
+      let stderr = '';
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString();
+      });
+      const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+      await waitForContent(path.join(workDirectory, 'shot.png.part'));
+      child.kill('SIGINT');
+      assert.equal(await exited, SIGINT_EXIT_CODE);
+      assert.equal(stderr, 'Interrupted.\n');
+      assert.deepEqual(readdirSync(workDirectory), []);
+    } finally {
+      await runCli(['host', 'remove', fake.url]);
+      await fake.close();
+    }
+  });
+
+  test('--json capture failure is one object: no_host with attempts, exit 4', async () => {
+    const fake = await startFakeWebsnapper();
+    try {
+      await runCli(['host', 'add', fake.url, '--no-key', '--no-verify']);
+      await fake.close();
+      const result = await runCli(['capture', 'https://example.com/', '--json', '-o', path.join(temporaryDirectory, 'x.png')]);
+      assert.equal(result.exitCode, 4);
+      assert.deepEqual(JSON.parse(result.stdout), {
+        ok: false, exitCode: 4, error: 'no_host', message: 'No working websnapper host.',
+        attempts: [{ host: fake.url, outcome: 'unreachable', detail: 'ECONNREFUSED' }],
+      });
+    } finally {
+      await runCli(['host', 'remove', fake.url]);
+    }
   });
 });

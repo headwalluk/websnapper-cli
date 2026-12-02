@@ -20,3 +20,17 @@ All notable changes to this project are documented here. The format is based on
 - The host store is written atomically, mode `0600` in a `0700` directory, and is refused if
   other users can access it or it belongs to another user
 - Each command rejects options that don't apply to it
+- `wsnap capture <url>`: takes a screenshot with the first working host, passing through every
+  `/v1/snapshot` option. Fails over to the next host only when a host is down, busy, rate
+  limited, rejects the key or cuts the image off; a failed or refused target stops at once
+  (exit 2 or 3). Writes to `<path>.part` and renames it on success, so a failed or interrupted
+  capture never leaves a partial file. Without `--output`, names the file
+  `wsnap-<host>-<date>-<time>.<ext>` and never overwrites one. `--output -` writes to stdout
+- Combinations the server would refuse (`--quality` with `--format png`, `--width` alone,
+  `--viewport` with a size) are caught before any request is made
+- `wsnap status`: every host's state, checking readiness with `/health` and the key with
+  `/v1/viewports`
+- `wsnap test`: one line, exit 0 when any host works
+- `wsnap viewports`: the presets of the first working host
+- `--host <host>` on `capture`, `status` and `viewports` to use one host only
+- Ctrl-C stops requests in flight, deletes any `.part` file and exits 130

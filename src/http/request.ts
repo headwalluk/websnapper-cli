@@ -11,6 +11,8 @@ export interface RequestOptions {
   timeoutMs: number;
   /** Replaces DNS lookup; tests use it to stall or fail the connect phase. */
   lookup?: LookupFunction;
+  /** Aborting it destroys the request or response with detail "interrupted". */
+  signal?: AbortSignal;
 }
 
 export interface HttpResponse {
@@ -33,6 +35,7 @@ export class NetworkError extends Error {
 
 export const CONNECT_TIMEOUT_DETAIL = 'connect_timeout';
 export const TIMEOUT_DETAIL = 'timeout';
+export const INTERRUPTED_DETAIL = 'interrupted';
 const FALLBACK_DETAIL = 'network_error';
 
 /** Wraps any error from the socket or stream as a NetworkError, keeping one that already is. */
@@ -57,7 +60,7 @@ export function request(options: RequestOptions): Promise<HttpResponse> {
     }, (incoming) => {
       clearTimeout(connectTimer);
       response = incoming;
-      incoming.once('close', () => clearTimeout(overallTimer));
+      incoming.once('close', finish);
       resolve({ status: incoming.statusCode ?? 0, headers: incoming.headers, body: incoming });
     });
 
@@ -69,6 +72,14 @@ export function request(options: RequestOptions): Promise<HttpResponse> {
       // After the headers, destroying the response is what makes its body stream fail with this error.
       (response ?? outgoing).destroy(error);
     }, options.timeoutMs);
+    const onAbort = (): void => {
+      (response ?? outgoing).destroy(new NetworkError(INTERRUPTED_DETAIL, 'Interrupted.'));
+    };
+    /** Stops the overall timer and the abort listener once the exchange is over. */
+    function finish(): void {
+      clearTimeout(overallTimer);
+      options.signal?.removeEventListener('abort', onAbort);
+    }
 
     outgoing.on('socket', (socket) => {
       if (socket.connecting) {
@@ -80,11 +91,16 @@ export function request(options: RequestOptions): Promise<HttpResponse> {
     outgoing.on('error', (error) => {
       clearTimeout(connectTimer);
       if (response === undefined) {
-        clearTimeout(overallTimer);
+        finish();
       }
       // Once resolved, the same error reaches the caller through the body stream instead.
       reject(toNetworkError(error));
     });
+    if (options.signal?.aborted === true) {
+      onAbort();
+    } else {
+      options.signal?.addEventListener('abort', onAbort, { once: true });
+    }
     outgoing.end();
   });
 }

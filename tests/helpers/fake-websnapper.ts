@@ -44,6 +44,29 @@ export function sendJson(response: ServerResponse, body: unknown): void {
   response.end(JSON.stringify(body));
 }
 
+/** A few bytes standing in for a PNG. */
+export const IMAGE_BYTES = Buffer.from('\x89PNG\r\n\x1a\n fake image body for tests', 'latin1');
+
+/** Sends a successful snapshot: the image with websnapper's success headers. */
+export function sendImage(response: ServerResponse, body: Buffer = IMAGE_BYTES, contentType = 'image/png'): void {
+  response.writeHead(200, {
+    'Content-Type': contentType,
+    'Content-Length': String(body.length),
+    'X-Websnapper-Final-Url': 'https://example.com/',
+    'X-Websnapper-Upstream-Status': '200',
+    'X-Websnapper-Render-Ms': '812',
+  });
+  response.end(body);
+}
+
+/** Sends the headers and the first part of an image, then drops the connection. */
+export function sendCutOffImage(response: ServerResponse, body: Buffer = IMAGE_BYTES): void {
+  response.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': String(body.length) });
+  response.write(body.subarray(0, Math.floor(body.length / 2)), () => {
+    response.socket?.destroy();
+  });
+}
+
 export const VIEWPORTS_BODY = {
   viewports: [
     { slug: 'desktop', label: 'Desktop', width: 1920, height: 1080, deviceScaleFactor: 1, isMobile: false },

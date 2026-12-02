@@ -5,3 +5,6 @@ dist/
 # Working notes and code-analysis reports stay out of a github.com repo.
 dev-notes/
 code-analysis/
+
+# Screenshots saved with generated names while trying wsnap from the project directory
+/wsnap-*

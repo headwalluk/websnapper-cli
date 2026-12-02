@@ -2,43 +2,23 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, test } from 'node:test';
-import { parseArgs } from '../../src/args.js';
 import type { Command, CommandResult } from '../../src/command.js';
 import { hostAddCommand, hostListCommand, hostRemoveCommand } from '../../src/commands/host.js';
 import type { HostStore } from '../../src/config/store.js';
 import { closedPortUrl, sendJson, sendWebsnapperError, startFakeWebsnapper, VIEWPORTS_BODY } from '../helpers/fake-websnapper.js';
+import { runCommand, TEST_NOW, type RunOptions } from '../helpers/run-command.js';
 
-const NOW = new Date('2026-12-02T10:00:00.000Z');
+const NOW = TEST_NOW;
 const LATER = new Date('2026-12-02T12:00:00.000Z');
 const KEY = 'wsk_0123456789abcdefa1b2';
 
 let temporaryDirectory = '';
 let configPath = '';
 
-interface RunOptions {
-  stdinText?: string;
-  isTTY?: boolean;
-  now?: Date;
-}
-
-/** Runs a command in-process the way cli.ts does, against the temp config. */
-async function run(command: Command, argv: string[], options: RunOptions = {}): Promise<CommandResult> {
-  const args = parseArgs([...command.path, ...argv]);
-  assert.deepEqual(args.problems, []);
-  const stdin = Object.assign(new PassThrough(), { isTTY: options.isTTY ?? false });
-  stdin.end(options.stdinText ?? '');
-  return command.run({
-    operands: args.words.slice(command.path.length),
-    args,
-    settings: { configPath, connectTimeoutMs: 5000, timeoutMs: 90000, logLevel: 'warn' },
-    client: { connectTimeoutMs: 1000, timeoutMs: 2000, userAgent: 'wsnap/test' },
-    stdin,
-    stderr: new PassThrough(),
-    now: () => options.now ?? NOW,
-    currentUid: process.getuid?.(),
-  });
+/** Runs a host command against this file's temp config. */
+function run(command: Command, argv: string[], options: Omit<RunOptions, 'configPath'> = {}): Promise<CommandResult> {
+  return runCommand(command, argv, { ...options, configPath });
 }
 
 /** Reads the store file as written. */

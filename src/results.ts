@@ -20,3 +20,8 @@ export function localError(error: string, problems: string[]): CommandResult {
     text: problems.join('\n'),
   };
 }
+
+/** Interrupted by Ctrl-C: exit 130. */
+export function interruptedResult(message: string): CommandResult {
+  return { exitCode: ExitCode.interrupted, data: { error: 'interrupted', message }, text: message };
+}

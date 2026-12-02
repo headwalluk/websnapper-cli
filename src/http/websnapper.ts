@@ -1,8 +1,8 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import type { LookupFunction } from 'node:net';
 import type { StoredHost } from '../hosts.js';
-import { classifyNetworkError, classifyResponse, ERROR_HEADER, errorPageMessage, type Expected, type Outcome } from './classify.js';
-import { NetworkError, readBodyText, request } from './request.js';
+import { classifyNetworkError, classifyResponse, ERROR_HEADER, errorPageMessage, mediaType, type Expected, type Outcome } from './classify.js';
+import { NetworkError, readBodyText, request, type HttpResponse } from './request.js';
 
 /** How to reach hosts: timeouts, the User-Agent, and (tests only) a DNS stand-in. */
 export interface ClientOptions {
@@ -10,6 +10,8 @@ export interface ClientOptions {
   timeoutMs: number;
   userAgent: string;
   lookup?: LookupFunction;
+  /** Aborts requests in flight: Ctrl-C, or test settling on another host. */
+  signal?: AbortSignal;
 }
 
 export interface Viewport {
@@ -30,6 +32,9 @@ export const ROUTES = { health: '/health', viewports: '/v1/viewports', snapshot:
 const ERROR_BODY_LIMIT_BYTES = 64 * 1024;
 const SMALL_BODY_LIMIT_BYTES = 1024 * 1024;
 const HEALTH_OK_BODY = 'ok';
+const FINAL_URL_HEADER = 'x-websnapper-final-url';
+const UPSTREAM_STATUS_HEADER = 'x-websnapper-upstream-status';
+const RENDER_MS_HEADER = 'x-websnapper-render-ms';
 
 /** The full URL of a route on a host, keeping the host's path prefix. */
 export function routeUrl(host: StoredHost, route: string, query?: URLSearchParams): URL {
@@ -54,22 +59,30 @@ function withMessage(outcome: Outcome, headers: IncomingHttpHeaders, html: strin
   return message === undefined || outcome.kind === 'success' || outcome.kind === 'unreachable' ? outcome : { ...outcome, message };
 }
 
-/** GETs a small route on a host, classifies it and reads its body. Never throws for network failures. */
-export async function getRoute(host: StoredHost, route: string, expected: Expected, options: ClientOptions): Promise<RouteResult> {
+/** A classified response; on success the body is left unread for the caller. */
+export interface OpenedRoute {
+  outcome: Outcome;
+  response?: HttpResponse;
+}
+
+/** GETs a route and classifies it, reading the error page of a failure. Never throws for network failures. */
+async function openRoute(host: StoredHost, route: string, expected: Expected, options: ClientOptions, query?: URLSearchParams): Promise<OpenedRoute> {
   let headersReceived = false;
-  let result: RouteResult;
+  let result: OpenedRoute;
   try {
     const response = await request({
-      url: routeUrl(host, route),
+      url: routeUrl(host, route, query),
       headers: requestHeaders(host, options),
       connectTimeoutMs: options.connectTimeoutMs,
       timeoutMs: options.timeoutMs,
       ...(options.lookup === undefined ? {} : { lookup: options.lookup }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
     headersReceived = true;
     const outcome = classifyResponse(response.status, response.headers, expected);
-    const body = await readBodyText(response.body, outcome.kind === 'success' ? SMALL_BODY_LIMIT_BYTES : ERROR_BODY_LIMIT_BYTES);
-    result = outcome.kind === 'success' ? { outcome, body } : { outcome: withMessage(outcome, response.headers, body) };
+    result = outcome.kind === 'success'
+      ? { outcome, response }
+      : { outcome: withMessage(outcome, response.headers, await readBodyText(response.body, ERROR_BODY_LIMIT_BYTES)) };
   } catch (error) {
     if (!(error instanceof NetworkError)) {
       throw error;
@@ -77,6 +90,57 @@ export async function getRoute(host: StoredHost, route: string, expected: Expect
     result = { outcome: classifyNetworkError(error, headersReceived) };
   }
   return result;
+}
+
+/** GETs a small route on a host, classifies it and reads its body. Never throws for network failures. */
+export async function getRoute(host: StoredHost, route: string, expected: Expected, options: ClientOptions): Promise<RouteResult> {
+  const opened = await openRoute(host, route, expected, options);
+  let result: RouteResult = { outcome: opened.outcome };
+  if (opened.response !== undefined) {
+    try {
+      result = { outcome: opened.outcome, body: await readBodyText(opened.response.body, SMALL_BODY_LIMIT_BYTES) };
+    } catch (error) {
+      if (!(error instanceof NetworkError)) {
+        throw error;
+      }
+      result = { outcome: classifyNetworkError(error, true) };
+    }
+  }
+  return result;
+}
+
+/** Requests a screenshot. On success the image body is left unread, to be streamed by the caller. */
+export function openSnapshot(host: StoredHost, query: URLSearchParams, options: ClientOptions): Promise<OpenedRoute> {
+  return openRoute(host, ROUTES.snapshot, 'image', options, query);
+}
+
+/** What a successful snapshot response says about the capture. */
+export interface SnapshotMetadata {
+  contentType: string;
+  finalUrl?: string;
+  upstreamStatus?: number;
+  renderMs?: number;
+}
+
+/** Reads the X-Websnapper-* success headers and the image type. */
+export function snapshotMetadata(headers: IncomingHttpHeaders): SnapshotMetadata {
+  const text = (name: string): string | undefined => {
+    const value = headers[name];
+    return Array.isArray(value) ? value[0] : value;
+  };
+  const integer = (name: string): number | undefined => {
+    const value = Number(text(name));
+    return text(name) !== undefined && Number.isInteger(value) ? value : undefined;
+  };
+  const finalUrl = text(FINAL_URL_HEADER);
+  const upstreamStatus = integer(UPSTREAM_STATUS_HEADER);
+  const renderMs = integer(RENDER_MS_HEADER);
+  return {
+    contentType: mediaType(headers),
+    ...(finalUrl === undefined ? {} : { finalUrl }),
+    ...(upstreamStatus === undefined ? {} : { upstreamStatus }),
+    ...(renderMs === undefined ? {} : { renderMs }),
+  };
 }
 
 /** Checks /health: success only for 200 "ok". */
