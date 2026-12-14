@@ -204,7 +204,8 @@ async function readStoreFile(filePath: string, currentUid: number | undefined, d
   let handle: FileHandle | undefined;
   try {
     // O_NOFOLLOW: a symlink planted at the store's path fails with ELOOP instead of being followed.
-    handle = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // O_NONBLOCK: opening a FIFO returns at once, for the regular-file check, instead of waiting for a writer.
+    handle = await open(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     if (!isNotFound(error)) {
       throw error;

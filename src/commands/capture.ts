@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { copyFile, link, open, rename, rm, type FileHandle } from 'node:fs/promises';
+import { copyFile, link, open, rename, rm, stat, type FileHandle } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import type { Command, CommandContext, CommandResult } from '../command.js';
 import { ExitCode } from '../exit-codes.js';
@@ -11,6 +12,7 @@ import { toNetworkError, type NetworkError } from '../http/request.js';
 import { openSnapshot, snapshotMetadata, type SnapshotMetadata } from '../http/websnapper.js';
 import { formatBytes } from '../output.js';
 import { ClientError, localError, usageError } from '../results.js';
+import { parseTarget } from '../target.js';
 
 const STDOUT_PATH = '-';
 const EMPTY_IMAGE_DETAIL = '200 with an empty image';
@@ -18,10 +20,15 @@ const PART_NAME_RANDOM_BYTES = 6;
 const PART_SUFFIX = '.part';
 const GENERATED_PREFIX = 'wsnap';
 const LAST_NAME_SUFFIX = 1000;
+/** Keeps a generated name within the usual 255-byte limit; a host name alone can reach 253. */
+const GENERATED_HOST_MAX_LENGTH = 200;
+const PERMISSION_BITS = 0o777;
+const DEFAULT_FILE_MODE = 0o666;
 const INTEGER_PATTERN = /^\d+$/;
 const UNSAFE_NAME_CHARACTERS = /[^a-z0-9.-]+/gi;
 const FORMATS = ['png', 'jpeg', 'webp'] as const;
 const WAIT_MODES = ['load', 'networkidle'] as const;
+const COLOR_SCHEMES = ['light', 'dark'] as const;
 const FILE_EXTENSIONS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 const FALLBACK_EXTENSION = 'img';
 /** Errors from link() on filesystems without hard links; the name is then claimed with an exclusive copy. */
@@ -33,6 +40,13 @@ const INTEGER_OPTIONS = [
   { option: 'height', parameter: 'height', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
   { option: 'quality', parameter: 'quality', minimum: 1, maximum: 100 },
   { option: 'delay', parameter: 'delay_ms', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+] as const;
+
+/** Fixed-choice options and their /v1/snapshot parameters. */
+const CHOICE_OPTIONS = [
+  { option: 'format', parameter: 'format', allowed: FORMATS },
+  { option: 'wait', parameter: 'wait', allowed: WAIT_MODES },
+  { option: 'color-scheme', parameter: 'color_scheme', allowed: COLOR_SCHEMES },
 ] as const;
 
 /** A capture request checked as far as the client can: the target, the query and where the image goes. */
@@ -60,21 +74,6 @@ interface CaptureAttempt {
   stop?: boolean;
 }
 
-/** Problems with the target URL operand, or the parsed URL. */
-function parseTarget(operands: string[]): { target: URL } | { problem: string } {
-  const [operand] = operands;
-  let result: { target: URL } | { problem: string };
-  if (operand === undefined || operands.length > 1) {
-    result = { problem: operand === undefined ? `Give a URL: ${captureCommand.usage}` : `Give one URL; got ${operands.length}: ${operands.join(' ')}.` };
-  } else if (!URL.canParse(operand) || !['http:', 'https:'].includes(new URL(operand).protocol)) {
-    const hint = URL.canParse(`https://${operand}`) && !operand.includes('://') ? ` Did you mean https://${operand}?` : '';
-    result = { problem: `"${operand}" is not an http:// or https:// URL.${hint}` };
-  } else {
-    result = { target: new URL(operand) };
-  }
-  return result;
-}
-
 /** Builds the /v1/snapshot query from the options, collecting every problem the client can see. */
 function buildQuery(context: CommandContext, target: URL | undefined, problems: string[]): URLSearchParams {
   const { strings, flags } = context.args;
@@ -100,13 +99,13 @@ function buildQuery(context: CommandContext, target: URL | undefined, problems: 
   if (flags.has('full')) {
     query.set('full', '1');
   }
-  for (const [option, allowed] of [['format', FORMATS], ['wait', WAIT_MODES]] as const) {
+  for (const { option, parameter, allowed } of CHOICE_OPTIONS) {
     const value = strings[option];
     if (value !== undefined && !(allowed as readonly string[]).includes(value)) {
       problems.push(`--${option} must be ${allowed.join(', ')}; got "${value}".`);
     }
     if (value !== undefined) {
-      query.set(option, value);
+      query.set(parameter, value);
     }
   }
 
@@ -141,7 +140,7 @@ function outputProblems(context: CommandContext): string[] {
 
 /** Checks the arguments and builds the plan, or lists every problem. */
 function planCapture(context: CommandContext): CapturePlan | { problems: string[] } {
-  const parsed = parseTarget(context.operands);
+  const parsed = parseTarget(context.operands, captureCommand.usage);
   const problems = 'problem' in parsed ? [parsed.problem] : [];
   const query = buildQuery(context, 'target' in parsed ? parsed.target : undefined, problems);
   problems.push(...outputProblems(context));
@@ -152,7 +151,7 @@ function planCapture(context: CommandContext): CapturePlan | { problems: string[
 
 /** wsnap-<target host>-<YYYYMMDD-HHMMSS>, in local time, without an extension. */
 export function generatedBaseName(target: URL, now: Date): string {
-  const host = target.hostname.replace(UNSAFE_NAME_CHARACTERS, '-').replace(/^-+|-+$/g, '');
+  const host = target.hostname.replace(UNSAFE_NAME_CHARACTERS, '-').replace(/^-+|-+$/g, '').slice(0, GENERATED_HOST_MAX_LENGTH);
   const twoDigits = (value: number): string => String(value).padStart(2, '0');
   const date = `${now.getFullYear()}${twoDigits(now.getMonth() + 1)}${twoDigits(now.getDate())}`;
   const time = `${twoDigits(now.getHours())}${twoDigits(now.getMinutes())}${twoDigits(now.getSeconds())}`;
@@ -242,13 +241,53 @@ function writeFailure(error: unknown): CommandResult {
   return localError(ClientError.writeError, [`Cannot save the screenshot: ${(error as Error).message}`]);
 }
 
-/** Creates this run's own .part file before any request, so an unwritable path costs no request. */
-async function openPart(partPath: string): Promise<{ handle: FileHandle } | { result: CommandResult }> {
-  let opened: { handle: FileHandle } | { result: CommandResult };
+/** The permission bits of the file an --output path would replace; undefined when there is none. */
+async function replacedFileMode(output: string): Promise<number | undefined> {
+  let mode: number | undefined;
   try {
-    // 'wx' (O_CREAT | O_EXCL): never truncates an existing file or follows a symlink planted at the name.
-    opened = { handle: await open(partPath, 'wx') };
+    const stats = await stat(output);
+    if (stats.isDirectory()) {
+      throw new Error(`${output} is a directory.`);
+    }
+    mode = stats.mode & PERMISSION_BITS;
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw error;
+    }
+  }
+  return mode;
+}
+
+interface PartFile {
+  handle: FileHandle;
+  partPath: string;
+}
+
+/** Closes and deletes a .part file. */
+async function discardPart({ handle, partPath }: PartFile): Promise<void> {
+  await handle.close();
+  await rm(partPath, { force: true });
+}
+
+/** Creates this run's own .part file before any request, with the permissions of the file it will replace. */
+async function openPart(output: string | undefined): Promise<PartFile | { result: CommandResult }> {
+  const directory = output?.endsWith('/') === true ? output : dirname(output ?? '');
+  const partPath = join(directory, `${GENERATED_PREFIX}-${randomBytes(PART_NAME_RANDOM_BYTES).toString('hex')}${PART_SUFFIX}`);
+  let part: PartFile | undefined;
+  let opened: PartFile | { result: CommandResult };
+  try {
+    const mode = output === undefined ? undefined : await replacedFileMode(output);
+    // 'wx' (O_CREAT | O_EXCL): never truncates an existing file or follows a symlink planted at the name.
+    part = { handle: await open(partPath, 'wx', mode ?? DEFAULT_FILE_MODE), partPath };
+    // The umask may have removed bits the replaced file had.
+    if (mode !== undefined && ((await part.handle.stat()).mode & PERMISSION_BITS) !== mode) {
+      await part.handle.chmod(mode);
+    }
+    opened = part;
+  } catch (error) {
+    if (part !== undefined) {
+      await discardPart(part);
+    }
     opened = { result: writeFailure(error) };
   }
   return opened;
@@ -314,13 +353,12 @@ function successResult(host: StoredHost, path: string, bytes: number, metadata: 
 /** Captures into a .part file, trying hosts in order, then gives it its final name. The .part never survives. */
 async function captureToFile(context: CommandContext, plan: CapturePlan, hosts: StoredHost[]): Promise<CommandResult> {
   const base = generatedBaseName(plan.target, context.now());
-  const partPath = `${plan.output ?? base}.${randomBytes(PART_NAME_RANDOM_BYTES).toString('hex')}${PART_SUFFIX}`;
-  const opened = await openPart(partPath);
+  const opened = await openPart(plan.output);
   if ('result' in opened) {
     return opened.result;
   }
 
-  const { handle } = opened;
+  const { handle, partPath } = opened;
   let result: CommandResult;
   try {
     const sink = fileSink(handle);
@@ -342,8 +380,7 @@ async function captureToFile(context: CommandContext, plan: CapturePlan, hosts: 
       result = failureResult(last, attempts);
     }
   } finally {
-    await handle.close();
-    await rm(partPath, { force: true });
+    await discardPart(opened);
   }
   return result;
 }
@@ -380,7 +417,7 @@ export const captureCommand: Command = {
   path: ['capture'],
   summary: 'Take a screenshot of a URL.',
   usage: 'wsnap capture <url> [-o <file> | -o -] [--viewport <slug> | --width <px> (--height <px> | --full)] [--full]'
-    + ' [--format png|jpeg|webp] [--quality 1-100] [--wait load|networkidle] [--delay <ms>] [--host <host>]',
-  options: ['host', 'output', 'viewport', 'width', 'height', 'full', 'format', 'quality', 'wait', 'delay'],
+    + ' [--format png|jpeg|webp] [--quality 1-100] [--wait load|networkidle] [--delay <ms>] [--color-scheme light|dark] [--host <host>]',
+  options: ['host', 'output', 'viewport', 'width', 'height', 'full', 'format', 'quality', 'wait', 'delay', 'color-scheme'],
   run: runCapture,
 };

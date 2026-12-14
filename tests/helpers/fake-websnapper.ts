@@ -32,6 +32,12 @@ export function sendWebsnapperError(response: ServerResponse, status: number, co
   response.end(`<!doctype html>\n<title>${title}</title>\n<h1>${title}</h1>\n<p>${escapeHtml(message)}</p>\n`);
 }
 
+/** Sends an error the way /v1/share-preview does: the same status and headers, with a JSON body. */
+export function sendWebsnapperJsonError(response: ServerResponse, status: number, code: string, message: string, extraHeaders: Record<string, string> = {}): void {
+  response.writeHead(status, { 'Content-Type': 'application/json', 'X-Websnapper-Error': code, ...extraHeaders });
+  response.end(JSON.stringify({ error: code, message }));
+}
+
 /** Sends a page without the websnapper header, as a reverse proxy does when its backend is down. */
 export function sendProxyError(response: ServerResponse, status: number): void {
   response.writeHead(status, { 'Content-Type': 'text/html' });
@@ -72,6 +78,42 @@ export const VIEWPORTS_BODY = {
     { slug: 'desktop', label: 'Desktop', width: 1920, height: 1080, deviceScaleFactor: 1, isMobile: false },
     { slug: 'iphone-11', label: 'iPhone 11', width: 414, height: 828, deviceScaleFactor: 2, isMobile: true },
   ],
+};
+
+/** A platform entry of a share report, showing the plain large card. */
+function sharePlatform(label: string, changes: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    label, title: 'Example', title_from: 'og:title', description: 'An example.', description_from: 'og:description',
+    image_url: 'https://example.com/card.png', image_from: 'og:image', card: 'large', reason: null,
+    crop: { ratio: 1.91, axis: 'height', percent: 0 }, notes: [], verified_on: '2026-12-13', verified_by: 'real shares', ...changes,
+  };
+}
+
+/** A /v1/share-preview body: large cards everywhere, one WhatsApp warning, one X error and one twitter-group warning. */
+export const SHARE_REPORT = {
+  url: 'https://example.com/post', final_url: 'https://example.com/post/', fetched_as: 'websnapper', user_agent: 'websnapper/1.1.0',
+  redirects: [{ url: 'https://example.com/post', status: 301 }], status: 200, timing_ms: 150, content_type: 'text/html; charset=UTF-8',
+  tags: { 'og:title': ['Example'] }, fallbacks: { title: 'Example', description: null, canonical: null },
+  image: {
+    url: 'https://example.com/card.png', from: 'og:image', status: 200, content_type: 'image/png', format: 'png',
+    width: 1200, height: 630, animated: false, bytes: 13430, error: null,
+  },
+  checks: [
+    { id: 'page-https', group: 'fetch', level: 'pass', message: 'Served over HTTPS.' },
+    { id: 'og-type', group: 'core', level: 'warning', message: 'No og:type.' },
+    { id: 'description-length', group: 'core', level: 'warning', message: 'WhatsApp suggests at most 80 characters; this has 132.', platforms: ['whatsapp'] },
+    { id: 'description-length', group: 'core', level: 'pass', message: 'The description fits.', platforms: ['facebook', 'x'] },
+    { id: 'og-image-alt', group: 'core', level: 'info', message: 'No og:image:alt.' },
+    { id: 'twitter-card', group: 'twitter', level: 'warning', message: 'twitter:card is not a card type X knows.', value: 'big' },
+    { id: 'image-file-size', group: 'image', level: 'error', message: 'Over the 5 MB limit of X.', platforms: ['x'] },
+  ],
+  platforms: {
+    facebook: sharePlatform('Facebook', { crop: { ratio: 1.91, axis: 'height', percent: 6.9 } }),
+    whatsapp: sharePlatform('WhatsApp'),
+    x: sharePlatform('X', { card: 'none', reason: 'The image is too heavy.', crop: null, verified_by: 'documentation' }),
+  },
+  summary: { errors: 1, warnings: 3, infos: 1, passes: 2 },
+  egress: 'Fetched from the websnapper host.',
 };
 
 /** Starts a local HTTP server standing in for websnapper, answering 404 until given a handler. */

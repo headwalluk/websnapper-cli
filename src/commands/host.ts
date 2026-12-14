@@ -5,7 +5,7 @@ import { displayHost, findHost, maskKey, normaliseHostUrl, sendsKeyInClear, type
 import { describeOutcome, outcomeFields, type Outcome } from '../http/classify.js';
 import { checkOptions, fetchViewports } from '../http/websnapper.js';
 import { columns, hostCountHeading } from '../output.js';
-import { readAllInput, readHiddenLine } from '../prompt.js';
+import { InterruptedError, readAllInput, readHiddenLine } from '../prompt.js';
 import { ClientError, localError, usageError } from '../results.js';
 
 const KEY_PROMPT = 'Enter your API key (not shown): ';
@@ -26,9 +26,9 @@ function singleHostProblem(operands: string[], usage: string): string | undefine
 async function readKey(context: CommandContext): Promise<string | undefined> {
   let key = '';
   if (context.args.flags.has('key-stdin')) {
-    key = await readAllInput(context.stdin);
+    key = await readAllInput(context.stdin, context.signal);
   } else if (!context.args.flags.has('no-key')) {
-    key = await readHiddenLine(KEY_PROMPT, context.stdin, context.stderr);
+    key = await readHiddenLine(KEY_PROMPT, context.stdin, context.stderr, context.signal);
   }
   return key === '' ? undefined : key;
 }
@@ -102,6 +102,9 @@ async function saveHost(context: CommandContext, entry: StoredHost): Promise<boo
   const existing = store.hosts.find((host) => host.url === entry.url);
   const saved = existing === undefined ? entry : { ...entry, addedAt: existing.addedAt };
   const hosts = existing === undefined ? [...store.hosts, saved] : store.hosts.map((host) => (host === existing ? saved : host));
+  if (context.signal.aborted) {
+    throw new InterruptedError();
+  }
   await saveStore(context.settings.configPath, { ...store, hosts });
   return existing !== undefined;
 }

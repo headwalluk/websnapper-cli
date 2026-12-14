@@ -137,6 +137,8 @@ describe('wsnap', () => {
 
 const SIGINT_EXIT_CODE = 130;
 const PART_FILE_WAIT_MS = 5000;
+/** Long enough for the CLI to start and be reading stdin. */
+const STARTUP_WAIT_MS = 1500;
 const POLL_INTERVAL_MS = 20;
 
 /** True when the directory holds a .part file with content. */
@@ -173,6 +175,16 @@ describe('wsnap capture', () => {
       await runCli(['host', 'remove', fake.url]);
       await fake.close();
     }
+  });
+
+  test('Ctrl-C while host add waits on stdin exits 130 at once, saving nothing', { timeout: 10_000 }, async () => {
+    const child = spawn(process.execPath, ['--import', TSX_LOADER, CLI_PATH, 'host', 'add', 'waiting.example.com', '--key-stdin', '--no-verify'],
+      { env: { PATH: '', WSNAP_CONFIG: configPath } });
+    const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+    await new Promise((resolve) => setTimeout(resolve, STARTUP_WAIT_MS));
+    child.kill('SIGINT');
+    assert.equal(await exited, SIGINT_EXIT_CODE);
+    assert.ok(!(await runCli(['host', 'list'])).stdout.includes('waiting.example.com'));
   });
 
   test('Ctrl-C mid-download exits 130 and leaves no .part file', async () => {

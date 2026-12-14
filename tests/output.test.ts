@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { columns, escapeControlCharacters, formatBytes } from '../src/output.js';
+import { columns, escapeControlCharacters, flattenWhitespace, formatBytes } from '../src/output.js';
 
 describe('formatBytes', () => {
   test('decimal units, whole numbers from 10 up, one decimal below', () => {
@@ -17,6 +17,17 @@ describe('formatBytes', () => {
 describe('columns', () => {
   test('pads every column but the last to its widest cell', () => {
     assert.deepEqual(columns([['a', 'one'], ['long', 'two']]), ['a      one', 'long   two']);
+  });
+
+  test('one huge cell is shown whole but doesn\'t pad the other rows to its width', () => {
+    const huge = 'x'.repeat(1000);
+    assert.deepEqual(columns([['a', 'one'], [huge, 'two']]), [`${'a'.padEnd(60)}   one`, `${huge}   two`]);
+  });
+});
+
+describe('flattenWhitespace', () => {
+  test('puts text on one line, trimmed', () => {
+    assert.equal(flattenWhitespace(' one\r\n\ttwo\u2028three  '), 'one two three');
   });
 });
 

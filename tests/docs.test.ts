@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import { captureCommand } from '../src/commands/capture.js';
 import { hostAddCommand, hostListCommand, hostRemoveCommand } from '../src/commands/host.js';
+import { sharePreviewCommand } from '../src/commands/share-preview.js';
 import { statusCommand, testCommand } from '../src/commands/status.js';
 import { viewportsCommand } from '../src/commands/viewports.js';
 import { KNOWN_VARIABLES } from '../src/config/env.js';
@@ -18,7 +19,9 @@ function readDoc(relativePath: string): string {
 const CLI_DOC = readDoc('docs/cli.md');
 const JSON_DOC = readDoc('docs/json-output.md');
 const CONFIGURATION_DOC = readDoc('docs/configuration.md');
-const COMMANDS = [captureCommand, statusCommand, testCommand, viewportsCommand, hostAddCommand, hostListCommand, hostRemoveCommand];
+const COMMANDS = [
+  captureCommand, sharePreviewCommand, statusCommand, testCommand, viewportsCommand, hostAddCommand, hostListCommand, hostRemoveCommand,
+];
 
 describe('docs are in step with the code', () => {
   test('every exit code is a row of the table in docs/cli.md', () => {

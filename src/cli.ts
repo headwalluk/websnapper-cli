@@ -3,6 +3,7 @@ import { GLOBAL_OPTIONS, givenOptions, parseArgs, type ParsedArgs } from './args
 import type { Command, CommandResult } from './command.js';
 import { captureCommand } from './commands/capture.js';
 import { hostAddCommand, hostListCommand, hostRemoveCommand } from './commands/host.js';
+import { sharePreviewCommand } from './commands/share-preview.js';
 import { statusCommand, testCommand } from './commands/status.js';
 import { viewportsCommand } from './commands/viewports.js';
 import { loadSettingsFromEnvironment, SettingsError } from './config/env.js';
@@ -14,7 +15,7 @@ import { InputTooLongError, InterruptedError } from './prompt.js';
 import { CLI_NAME, ClientError, interruptedResult, localError, usageError } from './results.js';
 
 const COMMANDS: readonly Command[] = [
-  captureCommand, statusCommand, testCommand, viewportsCommand, hostAddCommand, hostListCommand, hostRemoveCommand,
+  captureCommand, sharePreviewCommand, statusCommand, testCommand, viewportsCommand, hostAddCommand, hostListCommand, hostRemoveCommand,
 ];
 const INTERRUPTED_MESSAGE = 'Interrupted.';
 

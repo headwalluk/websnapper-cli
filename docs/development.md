@@ -22,10 +22,15 @@ the hidden prompt and the logger are all built on `node:` modules.
 | `src/cli.ts` | Entry point: parses arguments, finds the command, prints text or JSON, sets the exit code. Handles Ctrl-C and a closed stdout |
 | `src/args.ts` | Option parsing on `node:util`'s `parseArgs`, collecting every problem |
 | `src/commands/` | One file per command group. A command returns `{ exitCode, data, text }` and never prints |
+| `src/target.ts` | Checking the target URL a command was given |
 | `src/failover.ts` | Choosing hosts, trying them in order, and the results when they fail |
+| `src/hosts.ts` | Host URLs: normalising, matching, display, key masking |
+| `src/prompt.ts` | Reading an API key: the hidden prompt and `--key-stdin` |
+| `src/output.ts` | Sizes, columns, and making server text safe to print |
 | `src/http/request.ts` | The only HTTP client: `node:http(s)` with a connect timeout and an overall timeout |
 | `src/http/classify.ts` | Turns a response or network error into an outcome |
 | `src/http/websnapper.ts` | The server's routes |
+| `src/http/share-report.ts` | The parts of a share report `wsnap` reads, and the check that a response is one |
 | `src/config/env.ts` | Settings. The only code that reads `process.env` |
 | `src/config/store.ts` | The host store: validation, permissions, atomic writes |
 | `tools/eslint-plugin-house/` | Project lint rules, with their own tests |
@@ -35,14 +40,16 @@ Lint enforces two boundaries: only `src/config/env.ts` reads `process.env`, and 
 
 ## How a response is classified
 
-Every request to a host ends as one outcome, decided by `src/http/classify.ts`:
+Every request to a host ends as one outcome, decided by `src/http/classify.ts` from the status and
+headers, then by the code that reads the body:
 
 | Response | Outcome | Next host? |
 |---|---|---|
 | Connection failed or timed out, before or during the body | `unreachable` | yes |
 | Any status **without** an `X-Websnapper-Error` header | `unhealthy` | yes |
 | 200 with the content type the route promises | `success` | |
-| 200 with any other content type, or an empty image | `unhealthy` | yes |
+| 200 with any other content type, an empty image, or JSON that isn't what the route promises | `unhealthy` | yes |
+| 200 with a share report over 16 MB | `target_failed` | no |
 | 401 `unauthorised` | `bad_key` | yes |
 | 429 `rate_limited` | `rate_limited` | yes |
 | 503 `unavailable` | `busy` | yes |
@@ -52,9 +59,12 @@ Every request to a host ends as one outcome, decided by `src/http/classify.ts`:
 
 The header decides whether websnapper sent the response at all. A reverse proxy answers 502
 when websnapper is down, the same status websnapper uses for a failed target, so the status
-alone can't tell them apart. An error page's text is shown only when the header is present. If
-an error page is cut off in transit, the outcome its status and header gave stands; only the
-message is lost.
+alone can't tell them apart. An error's text (the `<p>` of an HTML page, or the `message` of the
+JSON that `/v1/share-preview` sends) is shown only when the header is present. If an error body
+is cut off in transit, the outcome its status and header gave stands; only the message is lost.
+
+A share report over 16 MB is a `target_failed` with `wsnap`'s own code, `report_too_large`: the
+page is the cause, so another host would do no better.
 
 Target failures and refusals are never retried on another host: the same request would fail
 the same way everywhere, and the server counts 400 and 403 towards a temporary ban.

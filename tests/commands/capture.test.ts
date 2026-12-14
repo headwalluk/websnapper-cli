@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
@@ -78,11 +79,17 @@ describe('capture success', () => {
   });
 
   test('every capture option becomes its query parameter', async () => {
-    await capture([TARGET, '-o', 'shot.jpg', '--width', '1280', '--full', '--format', 'jpeg', '--quality', '070', '--wait', 'networkidle', '--delay', '500']);
+    await capture([TARGET, '-o', 'shot.jpg', '--width', '1280', '--full', '--format', 'jpeg', '--quality', '070', '--wait', 'networkidle', '--delay', '500', '--color-scheme', 'dark']);
     const query = new URL(first.requests[0]?.path ?? '', 'http://localhost').searchParams;
     assert.deepEqual([...query], [
       ['url', TARGET], ['width', '1280'], ['quality', '70'], ['delay_ms', '500'], ['full', '1'], ['format', 'jpeg'], ['wait', 'networkidle'],
+      ['color_scheme', 'dark'],
     ]);
+  });
+
+  test('color_scheme is sent only when asked for, since older servers refuse it', async () => {
+    await capture([TARGET, '-o', 'shot.png']);
+    assert.deepEqual([...new URL(first.requests[0]?.path ?? '', 'http://localhost').searchParams.keys()], ['url']);
   });
 
   test('--viewport is passed through', async () => {
@@ -105,6 +112,34 @@ describe('capture success', () => {
     await writeFile('shot.png', 'old');
     await capture([TARGET, '-o', 'shot.png']);
     assert.deepEqual(await readFile('shot.png'), IMAGE_BYTES);
+  });
+
+  test('a replaced file keeps its permissions, and the .part has them from the start', async () => {
+    for (const mode of [0o600, 0o666]) {
+      await writeFile('shot.png', 'old');
+      await chmod('shot.png', mode);
+      const partModes: number[] = [];
+      first.handle((unusedRequest, response) => {
+        const [partName] = readdirSync(temporaryDirectory).filter((name) => name.endsWith('.part'));
+        partModes.push(statSync(path.join(temporaryDirectory, partName ?? '')).mode & 0o777);
+        sendImage(response);
+      });
+      await capture([TARGET, '-o', 'shot.png']);
+      assert.deepEqual([...partModes, (await stat('shot.png')).mode & 0o777], [mode, mode]);
+    }
+  });
+
+  test('a new file gets the default permissions', async () => {
+    await writeFile('ordinary.txt', '');
+    await capture([TARGET, '-o', 'shot.png']);
+    assert.equal((await stat('shot.png')).mode, (await stat('ordinary.txt')).mode);
+  });
+
+  test('names close to the filesystem\'s limit work', async () => {
+    const longName = `${'x'.repeat(251)}.png`;
+    assert.equal((await capture([TARGET, '-o', longName])).exitCode, 0);
+    const longHost = `${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(60)}.com`;
+    assert.equal((await capture([`https://${longHost}/`])).exitCode, 0);
   });
 
   test('without --output the name is generated from the target host, time and image type', async () => {
@@ -264,13 +299,14 @@ describe('capture failover', () => {
 
 describe('capture refusals made locally', () => {
   test('every argument problem is listed at once, and no request is made', async () => {
-    const result = await capture(['example.com', '--width', '0', '--format', 'gif', '--wait', 'idle']);
+    const result = await capture(['example.com', '--width', '0', '--format', 'gif', '--wait', 'idle', '--color-scheme', 'sepia']);
     assert.equal(result.exitCode, 1);
     assert.deepEqual(result.data.problems, [
       '"example.com" is not an http:// or https:// URL. Did you mean https://example.com?',
       '--width must be a whole number, 1 or more; got "0".',
       '--format must be png, jpeg, webp; got "gif".',
       '--wait must be load, networkidle; got "idle".',
+      '--color-scheme must be light, dark; got "sepia".',
       '--width needs --height or --full.',
     ]);
     assert.equal(first.requests.length, 0);
@@ -297,9 +333,11 @@ describe('capture refusals made locally', () => {
   });
 
   test('an unwritable output path is write_error before any request', async () => {
-    const result = await capture([TARGET, '-o', path.join('missing', 'shot.png')]);
-    assert.equal(result.exitCode, 1);
-    assert.equal(result.data.error, 'write_error');
+    await mkdir('folder');
+    for (const output of [path.join('missing', 'shot.png'), 'missing/', 'folder', 'folder/', `${'x'.repeat(300)}.png`]) {
+      const result = await capture([TARGET, '-o', output]);
+      assert.deepEqual([result.exitCode, result.data.error], [1, 'write_error'], output);
+    }
     assert.equal(first.requests.length, 0);
   });
 

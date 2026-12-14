@@ -3,8 +3,9 @@
 [![npm](https://img.shields.io/npm/v/@headwall/websnapper-cli)](https://www.npmjs.com/package/@headwall/websnapper-cli) ![Node 22+](https://img.shields.io/badge/node-%3E%3D22-brightgreen) ![MIT](https://img.shields.io/badge/licence-MIT-blue)
 
 `wsnap` is a command-line client for [websnapper](https://github.com/headwalluk/websnapper)
-screenshot servers. It stores your servers and API keys, takes screenshots, and moves on to
-the next server when one is down or busy.
+screenshot servers. It stores your servers and API keys, takes screenshots, checks how pages
+preview when shared on Facebook, WhatsApp and X, and moves on to the next server when one is
+down or busy.
 
 It is built for scripts and AI agents first: every command takes `--json` and writes one
 JSON object, exit codes say exactly what failed, and a capture that fails never leaves a
@@ -29,7 +30,8 @@ Screenshot saved as wsnap-example.com-20261202-150419.png 895 KB
 
 Using wsnap:
 
-- [Getting started](docs/getting-started.md): install, add a host, take a screenshot
+- [Getting started](docs/getting-started.md): install, add a host, take a screenshot,
+  check a share preview
 - [Command reference](docs/cli.md): every command and option, and the exit codes
 - [Configuration](docs/configuration.md): the host store and environment variables
 

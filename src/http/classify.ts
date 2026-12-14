@@ -1,4 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http';
+import { flattenWhitespace } from '../output.js';
 import type { NetworkError } from './request.js';
 
 /** What a route promises on 200. */
@@ -103,14 +104,27 @@ export function isFailover(outcome: Outcome): boolean {
 /** The text of the first <p> in a websnapper error page, unescaped. */
 export function errorPageMessage(html: string): string | undefined {
   const match = /<p>([\s\S]*?)<\/p>/i.exec(html);
-  return match?.[1]
+  const text = match?.[1]
     ?.replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, '\'')
-    .replace(/&amp;/g, '&')
-    .replace(/\s+/g, ' ')
-    .trim();
+    .replace(/&amp;/g, '&');
+  return text === undefined ? undefined : flattenWhitespace(text);
+}
+
+/** The message of a websnapper JSON error; undefined when the JSON is malformed or has none. */
+export function errorJsonMessage(json: string): string | undefined {
+  let message: unknown;
+  try {
+    message = (JSON.parse(json) as { message?: unknown } | null)?.message;
+  } catch (error) {
+    // The status and header already decided the outcome; only the explanation is lost.
+    if (!(error instanceof SyntaxError)) {
+      throw error;
+    }
+  }
+  return typeof message === 'string' && message.trim() !== '' ? flattenWhitespace(message) : undefined;
 }
 
 /** A short human description: "online", "busy (retry after 5 s)", "unreachable (ECONNREFUSED)". */

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -164,6 +165,13 @@ describe('loadStore and saveStore', () => {
     await symlink(realPath, configPath);
     const error = await storeErrorFrom(() => loadStore(configPath, CURRENT_UID));
     assert.match(error.problems[0] ?? '', /is a symbolic link, which wsnap does not follow/);
+  });
+
+  test('a FIFO at the store\'s path is refused rather than waited on', { timeout: 5000 }, async () => {
+    await mkdir(path.dirname(configPath), { recursive: true, mode: 0o700 });
+    execFileSync('mkfifo', ['-m', '600', configPath]);
+    const error = await storeErrorFrom(() => loadStore(configPath, CURRENT_UID));
+    assert.match(error.problems[0] ?? '', /is not a regular file/);
   });
 
   test('a store directory other users can write to is refused even before the file exists', async () => {

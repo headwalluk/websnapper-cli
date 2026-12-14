@@ -1,9 +1,9 @@
-import type { Readable, Writable } from 'node:stream';
+import { addAbortSignal, type Readable, type Writable } from 'node:stream';
 
 /** stdin, or a stand-in for it in tests. setRawMode exists only on a TTY. */
 export type KeyInput = Readable & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
 
-/** Thrown when the user presses Ctrl-C at a prompt. */
+/** Thrown when Ctrl-C stops a command waiting for input or about to save. */
 export class InterruptedError extends Error {
   constructor() {
     super('Interrupted.');
@@ -59,13 +59,14 @@ export function applyKeystrokes(state: KeystrokeState, chunk: string): Keystroke
 }
 
 /** Prompts on output and reads one line from a TTY in raw mode, echoing nothing. Resolves to the trimmed line. */
-export function readHiddenLine(promptText: string, input: KeyInput, output: Writable): Promise<string> {
+export function readHiddenLine(promptText: string, input: KeyInput, output: Writable, signal: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
     let state: KeystrokeState = { text: '', done: false, interrupted: false };
 
     const finish = (): void => {
       input.removeListener('data', onData);
       input.removeListener('end', onEnd);
+      signal.removeEventListener('abort', onAbort);
       input.setRawMode?.(false);
       input.pause();
       output.write(NEWLINE);
@@ -85,26 +86,41 @@ export function readHiddenLine(promptText: string, input: KeyInput, output: Writ
       resolve(state.text.trim());
     };
 
+    // Raw mode turns a typed Ctrl-C into a character; this is for a SIGINT sent from elsewhere.
+    const onAbort = (): void => {
+      finish();
+      reject(new InterruptedError());
+    };
+
     output.write(promptText);
     input.setRawMode?.(true);
     input.setEncoding('utf8');
     input.on('data', onData);
     input.on('end', onEnd);
     input.resume();
+    if (signal.aborted) {
+      onAbort();
+    } else {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
   });
 }
 
-/** Reads all of input and trims it, refusing more than limitBytes. */
-export async function readAllInput(input: Readable, limitBytes: number = STDIN_KEY_LIMIT_BYTES): Promise<string> {
+/** Reads all of input and trims it, refusing more than limitBytes. Aborting signal throws InterruptedError. */
+export async function readAllInput(input: Readable, signal: AbortSignal, limitBytes: number = STDIN_KEY_LIMIT_BYTES): Promise<string> {
   const chunks: Buffer[] = [];
   let totalBytes = 0;
-  for await (const chunk of input) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-    totalBytes += buffer.length;
-    if (totalBytes > limitBytes) {
-      break;
+  try {
+    for await (const chunk of addAbortSignal(signal, input)) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+      totalBytes += buffer.length;
+      if (totalBytes > limitBytes) {
+        break;
+      }
+      chunks.push(buffer);
     }
-    chunks.push(buffer);
+  } catch (error) {
+    throw (error as Error).name === 'AbortError' ? new InterruptedError() : error;
   }
   if (totalBytes > limitBytes) {
     throw new InputTooLongError(limitBytes);

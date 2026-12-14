@@ -65,6 +65,14 @@ Screenshot saved as phone.webp 211 KB
 `wsnap viewports` lists the presets the server offers. [The command reference](cli.md) covers
 every option.
 
+## Check how a page will look when shared
+
+```
+$ wsnap share-preview https://example.com/ --platform facebook,whatsapp
+```
+
+reports the card each platform would show and anything wrong with the page's tags or image.
+
 ## More than one host
 
 Add more hosts and `wsnap` tries them in the order they were added, moving on when one is

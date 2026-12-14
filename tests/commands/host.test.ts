@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import type { Command, CommandResult } from '../../src/command.js';
+import { InterruptedError } from '../../src/prompt.js';
 import { hostAddCommand, hostListCommand, hostRemoveCommand } from '../../src/commands/host.js';
 import type { HostStore } from '../../src/config/store.js';
 import { closedPortUrl, sendJson, sendWebsnapperError, startFakeWebsnapper, VIEWPORTS_BODY } from '../helpers/fake-websnapper.js';
@@ -44,6 +45,11 @@ describe('host add', () => {
     assert.deepEqual(await storeOnDisk(), {
       version: 1, hosts: [{ url: 'https://snap.example.com', key: KEY, addedAt: NOW.toISOString() }],
     });
+  });
+
+  test('nothing is saved once Ctrl-C has been pressed', async () => {
+    await assert.rejects(run(hostAddCommand, ['snap.example.com', '--no-key', '--no-verify'], { signal: AbortSignal.abort() }), InterruptedError);
+    await assert.rejects(readFile(configPath), { code: 'ENOENT' });
   });
 
   test('--no-key stores a host for open auth mode', async () => {

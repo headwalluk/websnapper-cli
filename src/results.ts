@@ -12,6 +12,7 @@ export const ClientError = {
   unknownHost: 'unknown_host',
   verifyFailed: 'verify_failed',
   noHost: 'no_host',
+  reportTooLarge: 'report_too_large',
   notConfigured: 'not_configured',
   unexpectedError: 'unexpected_error',
 } as const;

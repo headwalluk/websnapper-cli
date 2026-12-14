@@ -2,7 +2,8 @@
 
 ## Using wsnap
 
-- [Getting started](getting-started.md): install, add a host, take a screenshot
+- [Getting started](getting-started.md): install, add a host, take a screenshot,
+  check a share preview
 - [Command reference](cli.md): every command and option, and the exit codes
 - [Configuration](configuration.md): the host store and environment variables
 

@@ -3,6 +3,7 @@ import { PassThrough } from 'node:stream';
 import { describe, test } from 'node:test';
 import { applyKeystrokes, InputTooLongError, InterruptedError, readAllInput, readHiddenLine, type KeyInput } from '../src/prompt.js';
 
+const NEVER_ABORTED = new AbortController().signal;
 const START = { text: '', done: false, interrupted: false };
 
 /** A fake TTY stdin recording raw-mode changes. */
@@ -54,7 +55,7 @@ describe('readHiddenLine', () => {
   test('writes only the prompt and a newline, and restores the terminal mode', async () => {
     const { input, rawModes } = fakeTerminal();
     const output = collector();
-    const line = readHiddenLine('Key: ', input, output.stream);
+    const line = readHiddenLine('Key: ', input, output.stream, NEVER_ABORTED);
     input.write('wsk_secret\r');
     assert.equal(await line, 'wsk_secret');
     assert.equal(output.written(), 'Key: \n');
@@ -63,15 +64,24 @@ describe('readHiddenLine', () => {
 
   test('Ctrl-C rejects with InterruptedError and restores the terminal mode', async () => {
     const { input, rawModes } = fakeTerminal();
-    const line = readHiddenLine('Key: ', input, collector().stream);
+    const line = readHiddenLine('Key: ', input, collector().stream, NEVER_ABORTED);
     input.write('wsk_\u0003');
+    await assert.rejects(line, InterruptedError);
+    assert.deepEqual(rawModes, [true, false]);
+  });
+
+  test('an abort from outside rejects with InterruptedError and restores the terminal mode', async () => {
+    const { input, rawModes } = fakeTerminal();
+    const interruption = new AbortController();
+    const line = readHiddenLine('Key: ', input, collector().stream, interruption.signal);
+    interruption.abort();
     await assert.rejects(line, InterruptedError);
     assert.deepEqual(rawModes, [true, false]);
   });
 
   test('end of input finishes the line', async () => {
     const { input } = fakeTerminal();
-    const line = readHiddenLine('Key: ', input, collector().stream);
+    const line = readHiddenLine('Key: ', input, collector().stream, NEVER_ABORTED);
     input.end('partial');
     assert.equal(await line, 'partial');
   });
@@ -81,12 +91,21 @@ describe('readAllInput', () => {
   test('reads everything and trims it', async () => {
     const input = new PassThrough();
     input.end('  wsk_from_file\n\n');
-    assert.equal(await readAllInput(input), 'wsk_from_file');
+    assert.equal(await readAllInput(input, NEVER_ABORTED), 'wsk_from_file');
   });
 
   test('refuses more than the limit', async () => {
     const input = new PassThrough();
     input.end('x'.repeat(20));
-    await assert.rejects(readAllInput(input, 10), InputTooLongError);
+    await assert.rejects(readAllInput(input, NEVER_ABORTED, 10), InputTooLongError);
+  });
+
+  test('an abort stops the wait for input that never ends', async () => {
+    const interruption = new AbortController();
+    const input = new PassThrough();
+    input.write('wsk_partial');
+    const reading = readAllInput(input, interruption.signal);
+    interruption.abort();
+    await assert.rejects(reading, InterruptedError);
   });
 });

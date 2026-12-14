@@ -105,8 +105,14 @@ export function request(options: RequestOptions): Promise<HttpResponse> {
   });
 }
 
+/** A body as text, and whether it was cut at the limit. */
+export interface BodyText {
+  text: string;
+  truncated: boolean;
+}
+
 /** Reads a body as UTF-8 text, keeping at most limitBytes and destroying the rest. Rejects with NetworkError. */
-export async function readBodyText(body: IncomingMessage, limitBytes: number): Promise<string> {
+export async function readBodyText(body: IncomingMessage, limitBytes: number): Promise<BodyText> {
   const chunks: Buffer[] = [];
   let totalBytes = 0;
   try {
@@ -114,12 +120,12 @@ export async function readBodyText(body: IncomingMessage, limitBytes: number): P
       const buffer = chunk as Buffer;
       chunks.push(buffer.subarray(0, Math.max(0, limitBytes - totalBytes)));
       totalBytes += buffer.length;
-      if (totalBytes >= limitBytes) {
+      if (totalBytes > limitBytes) {
         break;
       }
     }
   } catch (error) {
     throw toNetworkError(error);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return { text: Buffer.concat(chunks).toString('utf8'), truncated: totalBytes > limitBytes };
 }

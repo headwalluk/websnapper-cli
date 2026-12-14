@@ -1,6 +1,6 @@
 {
   "name": "@headwall/websnapper-cli",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "wsnap: a command-line client for websnapper screenshot servers, with host failover.",
   "keywords": [
     "websnapper",

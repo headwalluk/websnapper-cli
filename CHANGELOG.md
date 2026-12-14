@@ -6,6 +6,32 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-14
+
+### Added
+
+- `wsnap share-preview <url>`: checks how a page previews when shared on Facebook, WhatsApp and X.
+  `--platform` judges only the platforms named, and `--ua` fetches the page as a crawler. `--json`
+  gives the verdict as `previewsWell`, with the problems found and the server's whole report. Exit 0
+  means the check ran, whatever it found. Needs websnapper 1.1.0
+- `wsnap capture --color-scheme light|dark`. Needs websnapper 1.1.0
+- The message of an error the server sends as JSON is shown, as it already was for HTML
+
+### Changed
+
+- `capture` writes to `wsnap-<random>.part` in the output's directory, no longer to
+  `<file>.<random>.part`
+
+### Fixed
+
+- `capture` keeps the permissions of a file it replaces. A private screenshot could become readable
+  by other users
+- `capture` accepts output names up to the filesystem's limit, and refuses a directory as `--output`
+  before making any request
+- Ctrl-C stops `host add` while it waits for a key on stdin, and nothing is saved afterwards
+- A host store that is a FIFO is reported as `config_error`. `wsnap` used to wait on it
+- A huge value from a server can't make the tables in text output use excessive memory
+
 ## [1.0.0] - 2026-12-02
 
 First release, published to npm as `@headwall/websnapper-cli`:
@@ -50,5 +76,6 @@ First release, published to npm as `@headwall/websnapper-cli`:
 - `--json` still writes one object if `wsnap` hits a bug (`unexpected_error`, details on
   stderr), and a failed `host add` check always has a `message`
 
-[Unreleased]: https://github.com/headwalluk/websnapper-cli/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/headwalluk/websnapper-cli/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/headwalluk/websnapper-cli/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/headwalluk/websnapper-cli/releases/tag/v1.0.0

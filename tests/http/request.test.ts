@@ -40,7 +40,7 @@ describe('request', () => {
     const response = await request(options(`${fake.url}/v1/snapshot?url=x`, { headers: { Authorization: 'Bearer wsk_test' } }));
     assert.equal(response.status, 200);
     assert.equal(response.headers['content-type'], 'image/png');
-    assert.equal(await readBodyText(response.body, 1024), 'PNGDATA');
+    assert.deepEqual(await readBodyText(response.body, 1024), { text: 'PNGDATA', truncated: false });
     assert.deepEqual(fake.requests.at(-1), { path: '/v1/snapshot?url=x', authorization: 'Bearer wsk_test', userAgent: undefined });
   });
 
@@ -91,12 +91,14 @@ describe('request', () => {
 });
 
 describe('readBodyText', () => {
-  test('keeps at most the limit', async () => {
+  test('keeps at most the limit, and says when it cut the body', async () => {
     fake.handle((unusedRequest, response) => {
       response.writeHead(200, { 'Content-Type': 'text/plain' });
       response.end('x'.repeat(5000));
     });
-    const response = await request(options(fake.url));
-    assert.equal((await readBodyText(response.body, 100)).length, 100);
+    const cut = await request(options(fake.url));
+    assert.deepEqual(await readBodyText(cut.body, 4999), { text: 'x'.repeat(4999), truncated: true });
+    const whole = await request(options(fake.url));
+    assert.deepEqual(await readBodyText(whole.body, 5000), { text: 'x'.repeat(5000), truncated: false });
   });
 });
